@@ -4,7 +4,7 @@ import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
-import { confirmIncome, NotFoundError } from '@/features/month/server/entries';
+import { confirmIncome, NotFoundError, updateEntryAmount } from '@/features/month/server/entries';
 import { ensureMonth, findMonth, getMonthView, insertRecurringInOpenMonths } from '@/features/month/server/months';
 import { getSettings } from './settings';
 import type { RecurringInput } from '../domain/recurring-schema';
@@ -168,6 +168,57 @@ describe('recurrentes en los meses abiertos', () => {
     expect((await named('2027-02', 'Nómina'))[0].amountCents).toBe(179000);
     expect((await named('2027-03', 'Nómina'))[0].amountCents).toBe(179000);
     expect((await named('2026-12', 'Nómina'))[0].amountCents).toBe(187000);
+  });
+  describe('cambio de importe con el mes siguiente preparado', () => {
+    const amounts = async (name: string) =>
+      Promise.all(['2027-02', '2027-03'].map(async (ym) => (await named(ym, name))[0]?.amountCents));
+    const gym = (over: Partial<RecurringInput> = {}) => netflix({ name: 'Gym', amountCents: 3000, startMonth: '2027-02', ...over });
+    const nomina = (amountCents: number) =>
+      input({ name: 'Nómina', kind: 'income', categoryId: f.categories.ingresos, amountCents, paydayDay: 27 });
+    const editIn = async (ym: string, name: string, amountCents: number) =>
+      updateEntryAmount(db, f.userId, (await named(ym, name))[0].id, amountCents);
+
+    it('llega al preparado si allí no se ha tocado', async () => {
+      await open('2027-02', '2027-03');
+      const id = await createRecurring(db, f.userId, gym(), '2027-02');
+      await updateRecurring(db, f.userId, id, gym({ amountCents: 3500 }), '2027-02');
+      expect(await amounts('Gym')).toEqual([3500, 3500]);
+    });
+    it('respeta el importe editado en el preparado', async () => {
+      await open('2027-02', '2027-03');
+      const id = await createRecurring(db, f.userId, gym(), '2027-02');
+      await editIn('2027-03', 'Gym', 3200);
+      await updateRecurring(db, f.userId, id, gym({ amountCents: 3500 }), '2027-02');
+      expect(await amounts('Gym')).toEqual([3500, 3200]);
+    });
+    it('compara con el importe que tenía el mes actual, no con la plantilla', async () => {
+      await open('2027-02', '2027-03');
+      const id = await createRecurring(db, f.userId, gym(), '2027-02');
+      await editIn('2027-02', 'Gym', 3100);
+      await editIn('2027-03', 'Gym', 3100);
+      await updateRecurring(db, f.userId, id, gym({ amountCents: 3500 }), '2027-02');
+      expect(await amounts('Gym')).toEqual([3500, 3500]);
+    });
+    it('no cambia una nómina ya confirmada en el preparado', async () => {
+      await open('2027-02', '2027-03');
+      await confirmIncome(db, f.userId, (await named('2027-03', 'Nómina'))[0].id, 179000);
+      await updateRecurring(db, f.userId, f.items.nomina, nomina(190000), '2027-02');
+      expect(await amounts('Nómina')).toEqual([190000, 179000]);
+      expect((await named('2027-03', 'Nómina'))[0].status).toBe('confirmed');
+    });
+    it('no cambia un ingreso confirmado aunque conserve el importe, tampoco en el mes actual', async () => {
+      await open('2027-02', '2027-03');
+      for (const ym of ['2027-02', '2027-03']) await confirmIncome(db, f.userId, (await named(ym, 'Nómina'))[0].id);
+      await updateRecurring(db, f.userId, f.items.nomina, nomina(190000), '2027-02');
+      expect(await amounts('Nómina')).toEqual([187000, 187000]);
+    });
+    it('sin partida en el mes actual compara con la plantilla anterior', async () => {
+      await open('2027-02', '2027-03');
+      const bimonthly = gym({ frequency: 'bimonthly', startMonth: '2027-03' });
+      const id = await createRecurring(db, f.userId, bimonthly, '2027-02');
+      await updateRecurring(db, f.userId, id, { ...bimonthly, amountCents: 3500 }, '2027-02');
+      expect(await amounts('Gym')).toEqual([undefined, 3500]);
+    });
   });
   it('insertar dos veces deja una sola partida y no toca partidas ajenas', async () => {
     await open('2027-01');

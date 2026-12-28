@@ -9,6 +9,9 @@ import type { RecurringInput } from '../domain/recurring-schema';
 export interface PocketInput { name: string; accountId: string; monthlyLimitCents: number }
 export interface FundInput { name: string; accountId: string; monthlyAllocationCents: number }
 
+/** Un ingreso confirmado ya es dinero cobrado: Ajustes no lo cambia ni lo borra. */
+const notConfirmed = or(isNull(s.entries.status), ne(s.entries.status, 'confirmed'));
+
 async function assertAccount(db: Db, userId: string, accountId: string) {
   const [row] = await db.select({ id: s.bankAccounts.id }).from(s.bankAccounts)
     .where(and(eq(s.bankAccounts.id, accountId), eq(s.bankAccounts.userId, userId))).limit(1);
@@ -72,14 +75,23 @@ export async function updateRecurring(
 ): Promise<void> {
   await assertRefs(db, userId, input.kind, input.categoryId, input.accountId);
   await db.transaction(async (tx) => {
-    const [row] = await tx.update(s.recurringItems).set(normalize(input))
-      .where(and(eq(s.recurringItems.id, id), eq(s.recurringItems.userId, userId)))
-      .returning({ id: s.recurringItems.id });
-    if (!row) throw new NotFoundError('Partida no encontrada');
+    const owned = and(eq(s.recurringItems.id, id), eq(s.recurringItems.userId, userId));
+    const [before] = await tx.select({ amountCents: s.recurringItems.amountCents }).from(s.recurringItems).where(owned);
+    if (!before) throw new NotFoundError('Partida no encontrada');
+    await tx.update(s.recurringItems).set(normalize(input)).where(owned);
+
     const months = await openMonthsFrom(tx, userId, ym);
-    if (months.length > 0) {
+    if (months.length === 0) return;
+    const rows = await tx.select({ id: s.entries.id, monthId: s.entries.monthId, amountCents: s.entries.amountCents })
+      .from(s.entries)
+      .where(and(inArray(s.entries.monthId, months.map((m) => m.id)), eq(s.entries.recurringItemId, id)));
+    const currentId = months.find((m) => m.yearMonth === ym)?.id;
+    const previous = rows.find((r) => r.monthId === currentId)?.amountCents ?? before.amountCents;
+    // En el mes preparado, un importe distinto del que tenía el actual se editó allí: se respeta.
+    const targets = rows.filter((r) => r.monthId === currentId || r.amountCents === previous);
+    if (targets.length > 0) {
       await tx.update(s.entries).set({ amountCents: input.amountCents })
-        .where(and(inArray(s.entries.monthId, months.map((m) => m.id)), eq(s.entries.recurringItemId, id)));
+        .where(and(inArray(s.entries.id, targets.map((r) => r.id)), notConfirmed));
     }
   });
 }
@@ -99,7 +111,7 @@ export async function setRecurringActive(
       await tx.delete(s.entries).where(and(
         eq(s.entries.recurringItemId, id),
         inArray(s.entries.monthId, prepared.map((m) => m.id)),
-        or(isNull(s.entries.status), ne(s.entries.status, 'confirmed')),
+        notConfirmed,
       ));
     }
   });
