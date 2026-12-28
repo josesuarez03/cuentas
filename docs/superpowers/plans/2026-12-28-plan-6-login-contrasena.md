@@ -74,22 +74,22 @@ pruneAuthRows(db, now): Promise<void> // borra códigos y fallos de más de 2 d�
 ```
 `checkCode` con `ok` marca `usedAt`.
 
-- [ ] **Step 0:** En `CLAUDE.md` añade esta spec y este plan como en curso y sustituye «No empieces un plan 5…» por «No añadas funciones fuera de los planes en curso». Commit `docs: plan 6 en curso`.
-- [ ] **Step 1: Pruebas que fallan (códigos)**
+- [x] **Step 0:** En `CLAUDE.md` añade esta spec y este plan como en curso y sustituye «No empieces un plan 5…» por «No añadas funciones fuera de los planes en curso». Commit `docs: plan 6 en curso`.
+- [x] **Step 1: Pruebas que fallan (códigos)**
   - `issueCode` devuelve 6 cifras (`/^\d{6}$/`, con ceros a la izquierda) y la fila no contiene ni el código, ni la IP, ni el dispositivo en claro.
   - `checkCode`: correcto → `ok`; otra vez → `dead`. Dos llamadas correctas en paralelo → una `ok` y una `dead`.
   - Incorrecto → `wrong` con `left: 2`, luego `1`; el tercero → `dead`, y después el correcto también → `dead`.
   - A los 10 min y 1 s → `dead`. Un código nuevo del mismo dispositivo anula el anterior.
   - Desde el dispositivo B: pedir otro código o fallar 3 veces no afecta al código de A; el código de A no vale en B.
   - `' Ana@E2E.test '` y `'ana@e2e.test'` son el mismo email.
-- [ ] **Step 2: Pruebas que fallan (límites)**
+- [x] **Step 2: Pruebas que fallan (límites)**
   - Segundo envío a los 59 s → `retryAt` a los 60 s; a los 60 s → permitido. Sexto en una hora desde un dispositivo → no. Undécimo en una hora desde una IP → no.
   - Undécimo del día por email desde dispositivos no conocidos → no; un dispositivo conocido sí puede.
   - 5 fallos en 15 min desde dispositivos no conocidos → `isLocked` en ellos y no en el conocido; a los 15 min del quinto → desbloqueado. El conocido se bloquea con 5 fallos suyos.
   - `discardCode` libera el cupo. `pruneAuthRows` borra lo de hace más de 2 días y conserva lo demás; `runDaily` lo llama una vez.
-- [ ] **Step 3:** `pnpm vitest run src/features/auth src/features/cron` → FAIL.
-- [ ] **Step 4:** Implementa. Código con `crypto.randomInt`; comparación con `timingSafeEqual`. Intentos y uso se reclaman con `UPDATE … WHERE … RETURNING`, no leyendo y escribiendo después.
-- [ ] **Step 5:** `pnpm test` → PASS. Commit `feat: códigos de acceso con límites por dispositivo`.
+- [x] **Step 3:** `pnpm vitest run src/features/auth src/features/cron` → FAIL.
+- [x] **Step 4:** Implementa. Código con `crypto.randomInt`; comparación con `timingSafeEqual`. Intentos y uso se reclaman con `UPDATE … WHERE … RETURNING`, no leyendo y escribiendo después.
+- [x] **Step 5:** `pnpm test` → PASS. Commit `feat: códigos de acceso con límites por dispositivo`.
 
 ---
 
@@ -110,7 +110,7 @@ setPasswordFor(db, input: { email: string; name?: string; password: string }): P
 ```
 `client-context.ts`: `getClient(): Promise<Client>`; lee la IP de la cabecera de Vercel y la cookie `kuadrix_device` (32 bytes aleatorios, `httpOnly`, `sameSite: 'lax'`, `secure` en producción, 400 días), y la crea si falta.
 
-- [ ] **Step 1: Pruebas que fallan** (PGlite, envío de correo simulado)
+- [x] **Step 1: Pruebas que fallan** (PGlite, envío de correo simulado)
   - Registro nuevo: antes del código no hay usuario; después, uno con `name: 'Ana Pérez'`, `emailVerified: true` y una fila `account` con `providerId: 'credential'` cuya contraseña no está en claro.
   - Email con cuenta de Google: mismo `userId`, sus cuentas bancarias siguen ahí, dos filas `account` y el nombre actualizado. En `reset` el nombre no cambia.
   - Contraseña ya existente: se sustituye, no se duplica, y las sesiones anteriores se borran.
@@ -122,12 +122,12 @@ setPasswordFor(db, input: { email: string; name?: string; password: string }): P
   - Contraseña de 9 o de 129 caracteres → «La contraseña debe tener entre 10 y 128 caracteres.», sin gastar intentos del código.
   - `codeEmail('481902')`: asunto `Tu código de Kuadrix: 481902`; el texto incluye el código, «10 minutos» y «Si no lo has pedido, ignora este correo.».
   - `POST` a `/api/auth/sign-in/email`, `/sign-up/email`, `/request-password-reset`, `/reset-password`, `/change-password` y `/verify-password` → 404.
-- [ ] **Step 2:** `pnpm vitest run src/features/auth` → FAIL.
-- [ ] **Step 3: Implementa.**
+- [x] **Step 2:** `pnpm vitest run src/features/auth` → FAIL.
+- [x] **Step 3: Implementa.**
   - `auth.ts`: `emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 10, maxPasswordLength: 128 }` y `disabledPaths` con esas rutas (solo cierran el acceso HTTP; `auth.api` sigue disponible).
   - `setPasswordFor` usa `(await auth.$context).password.hash` y escribe con Drizzle en una transacción: usuario nuevo o existente, credencial y borrado de sesiones.
   - La sesión y su cookie las crea `auth.api.signInEmail` con las cabeceras de la petición. Los errores inesperados se registran sin datos personales.
-- [ ] **Step 4:** `pnpm test` y `pnpm tsc --noEmit` → PASS. Commit `feat: crear contraseña con código y entrar con ella`.
+- [x] **Step 4:** `pnpm test` y `pnpm tsc --noEmit` → PASS. Commit `feat: crear contraseña con código y entrar con ella`.
 
 ---
 
@@ -139,14 +139,14 @@ setPasswordFor(db, input: { email: string; name?: string; password: string }): P
 
 **Interfaces — Produces:** `refreshSessionAction(): Promise<void>`; `<SessionRefresher />`, que no pinta nada.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - Una sesión con menos de un día desde su última renovación no cambia; con más, `expiresAt` pasa a dentro de 60 días y la respuesta trae la cookie con `Max-Age=5184000`.
   - Leer la sesión desde una pantalla (`getSessionState`) no modifica la fila.
   - Una sesión creada con 7 días pasa a 60 al renovarse.
   - `SessionRefresher` llama a la acción al montar y al volver a ser visible, como mucho una vez cada 12 h (guardado en `localStorage`), nunca sin conexión, y un fallo no muestra nada.
-- [ ] **Step 2:** `pnpm vitest run src/features/auth` → FAIL.
-- [ ] **Step 3:** Implementa: `session: { expiresIn: 60 * 86400, updateAge: 86400 }`. `getSessionState` pide la sesión con `query: { disableRefresh: true }`, porque una pantalla renovaría la fila sin poder escribir la cookie. `refreshSessionAction` la pide sin ese parámetro y, si hay sesión, llama a `rememberDevice` (así también es conocido un dispositivo que entró con Google).
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: la sesión dura dos meses y se renueva al usar la app`.
+- [x] **Step 2:** `pnpm vitest run src/features/auth` → FAIL.
+- [x] **Step 3:** Implementa: `session: { expiresIn: 60 * 86400, updateAge: 86400 }`. `getSessionState` pide la sesión con `query: { disableRefresh: true }`, porque una pantalla renovaría la fila sin poder escribir la cookie. `refreshSessionAction` la pide sin ese parámetro y, si hay sesión, llama a `rememberDevice` (así también es conocido un dispositivo que entró con Google).
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: la sesión dura dos meses y se renueva al usar la app`.
 
 ---
 
@@ -165,7 +165,7 @@ isInstalledIos(env): boolean // comparte la detección de iOS con pushHint
 maskEmail(email): string // 'jose@gmail.com' → 'jo…@gmail.com'
 ```
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - Primera pantalla: email, contraseña, «Entrar», «He olvidado mi contraseña», «Entrar con Google», «Crear cuenta». En iPhone o iPad con la app instalada no está el botón de Google ni el separador; en Safari de iPhone sí.
   - Al entrar navega a `next` (validado con `safeNext`). El error se anuncia (`role="alert"`) y conserva el email.
   - Crear cuenta: exige nombre, apellido y email; envía `name: 'Ana Pérez'` y pasa a «Revisa tu correo» con el email enmascarado.
@@ -174,9 +174,9 @@ maskEmail(email): string // 'jose@gmail.com' → 'jo…@gmail.com'
   - «Reenviar código» queda desactivado con la cuenta atrás de 60 s. «Cambiar email» vuelve atrás y borra lo pendiente.
   - `no_account` muestra el mensaje y «Crear cuenta» con el email puesto.
   - Doble toque en «Confirmar» envía una vez. Sin conexión, botones desactivados y aviso «Sin conexión».
-- [ ] **Step 2:** `pnpm vitest run src/features/auth` → FAIL.
-- [ ] **Step 3:** Implementa con los componentes existentes (`Button`, `Input`, `Label`) y conserva la cabecera de la página. Cada cambio de paso lleva el foco a su título. El error de Google de `?error=acceso` se sigue mostrando.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: pantallas para crear cuenta y entrar con contraseña`.
+- [x] **Step 2:** `pnpm vitest run src/features/auth` → FAIL.
+- [x] **Step 3:** Implementa con los componentes existentes (`Button`, `Input`, `Label`) y conserva la cabecera de la página. Cada cambio de paso lleva el foco a su título. El error de Google de `?error=acceso` se sigue mostrando.
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: pantallas para crear cuenta y entrar con contraseña`.
 
 ---
 
@@ -188,14 +188,14 @@ maskEmail(email): string // 'jose@gmail.com' → 'jo…@gmail.com'
 
 **Interfaces — Produces:** `SettingsView` añade `access: { email: string; hasPassword: boolean; hasGoogle: boolean }`.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - Muestra el email y «Contraseña: puesta» / «sin poner» y «Google: conectado» / «sin conectar».
   - Sin contraseña, el botón dice «Poner contraseña»; con ella, «Cambiar contraseña». Al pulsarlo pide el código en modo `reset` para el email de la sesión y abre `CodeStep` en un diálogo, sin «Cambiar email».
   - Al terminar: aviso «Contraseña guardada. Se han cerrado tus otras sesiones.», la sesión actual sigue abierta y los datos se refrescan.
   - `getSettings` calcula `access` solo con las filas del usuario.
-- [ ] **Step 2:** `pnpm vitest run src/features/settings` → FAIL.
-- [ ] **Step 3:** Implementa; la sección va justo antes de «Sesión».
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: poner o cambiar la contraseña desde Ajustes`.
+- [x] **Step 2:** `pnpm vitest run src/features/settings` → FAIL.
+- [x] **Step 3:** Implementa; la sección va justo antes de «Sesión».
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: poner o cambiar la contraseña desde Ajustes`.
 
 ---
 
@@ -205,14 +205,14 @@ maskEmail(email): string // 'jose@gmail.com' → 'jo…@gmail.com'
 - Create: `e2e/password.spec.ts`, `e2e/support/mailbox.ts`
 - Modify: `e2e/{auth.spec,global-setup}.ts`, `e2e/e2e.env`, `playwright.config.ts`, `docs/superpowers/specs/2026-10-30-finanzas-personales-design.md`
 
-- [ ] **Step 1:** Buzón de pruebas: servidor HTTP local en el puerto 3101 que imita `POST /emails` de Resend y guarda lo recibido. `e2e.env` apunta a él con `RESEND_BASE_URL`, que el SDK ya admite, y lleva una clave y un `EMAIL_FROM` ficticios. El código de la app no cambia para las pruebas. Añade a `ALLOWED_EMAILS` `bea@e2e.kuadrix.test`.
-- [ ] **Step 2: E2E a 390 px**
+- [x] **Step 1:** Buzón de pruebas: servidor HTTP local en el puerto 3101 que imita `POST /emails` de Resend y guarda lo recibido. `e2e.env` apunta a él con `RESEND_BASE_URL`, que el SDK ya admite, y lleva una clave y un `EMAIL_FROM` ficticios. El código de la app no cambia para las pruebas. Añade a `ALLOWED_EMAILS` `bea@e2e.kuadrix.test`.
+- [x] **Step 2: E2E a 390 px**
   - Bea crea cuenta con código, llega a la app, cierra sesión y entra con contraseña desde `/login?next=%2Fajustes` → `/ajustes`.
   - En el paso del código, recargar la página conserva el paso y se puede terminar.
   - Bea olvida la contraseña, pone otra y entra; la vieja ya no vale.
   - Ana, con sesión y sin contraseña, la pone desde Ajustes y sus partidas siguen ahí.
-- [ ] **Step 3:** De uno en uno: `pnpm tsc --noEmit`, `pnpm tsc -p src/sw/tsconfig.json --noEmit`, `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm e2e:db`, `pnpm e2e:build`, `pnpm e2e` → todo en verde.
-- [ ] **Step 4:** La spec original enlaza a la nueva en su sección 2. Commit `test: E2E del login con contraseña; docs al día`.
+- [x] **Step 3:** De uno en uno: `pnpm tsc --noEmit`, `pnpm tsc -p src/sw/tsconfig.json --noEmit`, `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm e2e:db`, `pnpm e2e:build`, `pnpm e2e` → todo en verde.
+- [x] **Step 4:** La spec original enlaza a la nueva en su sección 2. Commit `test: E2E del login con contraseña; docs al día`.
 - [ ] **Step 5: Pasos que hace Jose** (pídeselos y espera; no fusiones sin su visto bueno):
   1. Comprobar en Resend que el dominio de `EMAIL_FROM` está verificado; si no, el correo solo llega al dueño de la cuenta.
   2. Copia de la base en Neon, migración en producción (`pnpm db:migrate`) y fusión a `main`.
