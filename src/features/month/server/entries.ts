@@ -1,13 +1,16 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import type { YearMonth } from '@/lib/year-month';
-import { findMonth } from './months';
+import { addMonths, type YearMonth } from '@/lib/year-month';
+import { findMonth, openMonthsFrom } from './months';
 
 export class NotFoundError extends Error {}
 export class ClosedMonthError extends Error {}
 
-function assertAmount(amountCents: number) {
+/** Un ingreso confirmado ya es dinero cobrado: los cambios de otros meses o de Ajustes no lo tocan. */
+export const notConfirmed = or(isNull(s.entries.status), ne(s.entries.status, 'confirmed'));
+
+export function assertAmount(amountCents: number) {
   if (!Number.isInteger(amountCents) || amountCents < 0) throw new RangeError('Importe no válido');
 }
 
@@ -28,18 +31,55 @@ export async function updateEntryAmount(db: Db, userId: string, entryId: string,
   await db.update(s.entries).set({ amountCents }).where(eq(s.entries.id, entryId));
 }
 
+/**
+ * Lleva el importe nuevo de una recurrente a los meses abiertos posteriores, salvo donde ya se editó o confirmó.
+ * `edited` es la partida antes del cambio. En las recurrentes a cuotas el importe solo vale para su mes.
+ */
+export async function propagateAmount(
+  db: Db,
+  userId: string,
+  edited: { recurringItemId: string | null; yearMonth: YearMonth; amountCents: number },
+  amountCents: number,
+): Promise<void> {
+  if (!edited.recurringItemId || edited.amountCents === amountCents) return;
+  const [item] = await db.select({ frequency: s.recurringItems.frequency }).from(s.recurringItems)
+    .where(and(eq(s.recurringItems.id, edited.recurringItemId), eq(s.recurringItems.userId, userId)));
+  if (!item || item.frequency === 'installments') return;
+  const later = await openMonthsFrom(db, userId, addMonths(edited.yearMonth, 1));
+  if (later.length === 0) return;
+  await db.update(s.entries).set({ amountCents }).where(and(
+    eq(s.entries.recurringItemId, edited.recurringItemId),
+    inArray(s.entries.monthId, later.map((m) => m.id)),
+    eq(s.entries.amountCents, edited.amountCents),
+    notConfirmed,
+  ));
+}
+
 export async function confirmIncome(db: Db, userId: string, entryId: string, amountCents?: number): Promise<void> {
   if (amountCents !== undefined) {
     assertAmount(amountCents);
     if (amountCents < 1) throw new RangeError('Importe no válido');
   }
-  const [row] = await db.select({ kind: s.entries.kind, status: s.entries.status, monthStatus: s.months.status })
-    .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
-    .where(and(eq(s.entries.id, entryId), eq(s.months.userId, userId)));
-  if (!row || row.kind !== 'income') throw new NotFoundError('Ingreso no encontrado');
-  if (row.monthStatus === 'closed') throw new ClosedMonthError('El mes está cerrado');
-  if (row.status === 'confirmed') return;
-  await db.update(s.entries).set({ status: 'confirmed', confirmedAt: new Date(), ...(amountCents !== undefined && { amountCents }) }).where(and(eq(s.entries.id, entryId), eq(s.entries.status, 'pending')));
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select({
+      kind: s.entries.kind,
+      status: s.entries.status,
+      amountCents: s.entries.amountCents,
+      recurringItemId: s.entries.recurringItemId,
+      yearMonth: s.months.yearMonth,
+      monthStatus: s.months.status,
+    })
+      .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+      .where(and(eq(s.entries.id, entryId), eq(s.months.userId, userId)));
+    if (!row || row.kind !== 'income') throw new NotFoundError('Ingreso no encontrado');
+    if (row.monthStatus === 'closed') throw new ClosedMonthError('El mes está cerrado');
+    if (row.status === 'confirmed') return;
+    const confirmed = await tx.update(s.entries)
+      .set({ status: 'confirmed', confirmedAt: new Date(), ...(amountCents !== undefined && { amountCents }) })
+      .where(and(eq(s.entries.id, entryId), eq(s.entries.status, 'pending')))
+      .returning({ id: s.entries.id });
+    if (confirmed.length > 0 && amountCents !== undefined) await propagateAmount(tx, userId, row, amountCents);
+  });
 }
 
 export interface NewOneOffEntry {

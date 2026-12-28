@@ -83,6 +83,39 @@ describe('confirmIncome', () => {
     await db.update(s.months).set({ status: 'closed' }).where(eq(s.months.id, monthId));
     await expect(confirmIncome(db, f.userId, (await nominaEntry()).id)).rejects.toBeInstanceOf(ClosedMonthError);
   });
+
+  describe('con el mes siguiente preparado (4.1)', () => {
+    let january: string;
+    let february: string;
+    const nominaOf = async (id: string) => (await db.select().from(s.entries)
+      .where(and(eq(s.entries.monthId, id), eq(s.entries.recurringItemId, f.items.nomina))))[0];
+
+    beforeEach(async () => {
+      january = await ensureMonth(db, f.userId, '2027-01');
+      february = await ensureMonth(db, f.userId, '2027-02');
+    });
+
+    it('el importe confirmado llega al preparado, que sigue pendiente', async () => {
+      await confirmIncome(db, f.userId, (await nominaOf(january)).id, 190000);
+      expect(await nominaOf(february)).toMatchObject({ amountCents: 190000, status: 'pending' });
+    });
+    it('respeta el importe editado en el preparado', async () => {
+      await updateEntryAmount(db, f.userId, (await nominaOf(february)).id, 200000);
+      await confirmIncome(db, f.userId, (await nominaOf(january)).id, 190000);
+      expect((await nominaOf(february)).amountCents).toBe(200000);
+    });
+    it('no cambia el preparado si ya está confirmado', async () => {
+      await confirmIncome(db, f.userId, (await nominaOf(february)).id);
+      await confirmIncome(db, f.userId, (await nominaOf(january)).id, 190000);
+      expect((await nominaOf(february)).amountCents).toBe(187000);
+    });
+    it('sin importe, o si ya estaba confirmado, no cambia nada en el preparado', async () => {
+      const { id } = await nominaOf(january);
+      await confirmIncome(db, f.userId, id);
+      await confirmIncome(db, f.userId, id, 190000);
+      expect(await nominaOf(february)).toMatchObject({ amountCents: 187000, status: 'pending' });
+    });
+  });
 });
 
 describe('updateEntryAmount', () => {

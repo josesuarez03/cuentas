@@ -56,6 +56,12 @@ describe('markLoanRepaid', () => {
     const [loan] = await db.select().from(s.loans);
     expect(loan.repaidMonthId).toBe((await findMonth(db, f.userId, '2026-11'))!.id);
   });
+  it('la salida y la devolución quedan enlazadas con el préstamo', async () => {
+    const id = await lend();
+    await markLoanRepaid(db, f.userId, id, '2026-10');
+    const rows = await db.select({ kind: s.entries.kind }).from(s.entries).where(eq(s.entries.loanId, id));
+    expect(rows.map((r) => r.kind).sort()).toEqual(['loan_out', 'loan_repayment']);
+  });
   it('cobrar dos veces no duplica la entrada', async () => {
     const id = await lend();
     await Promise.all([markLoanRepaid(db, f.userId, id, '2026-10'), markLoanRepaid(db, f.userId, id, '2026-10')]);

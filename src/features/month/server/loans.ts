@@ -50,6 +50,7 @@ export async function lendMoney(db: Db, userId: string, input: NewLoan): Promise
       accountId: input.accountId,
       amountCents: input.amountCents,
       status: null,
+      loanId: loan.id,
     });
     return loan.id;
   });
@@ -84,6 +85,7 @@ export async function markLoanRepaid(
       accountId: loan.accountId,
       amountCents: loan.amountCents,
       status: null,
+      loanId: loan.id,
     });
   });
 }

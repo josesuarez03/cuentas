@@ -1,7 +1,7 @@
-import { and, eq, gt, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { NotFoundError } from '@/features/month/server/entries';
+import { NotFoundError, notConfirmed } from '@/features/month/server/entries';
 import { FUND_NOTE, insertRecurringInOpenMonths, openMonthsFrom } from '@/features/month/server/months';
 import { currentYearMonth, type YearMonth } from '@/lib/year-month';
 import type { RecurringInput } from '../domain/recurring-schema';
@@ -9,16 +9,13 @@ import type { RecurringInput } from '../domain/recurring-schema';
 export interface PocketInput { name: string; accountId: string; monthlyLimitCents: number }
 export interface FundInput { name: string; accountId: string; monthlyAllocationCents: number }
 
-/** Un ingreso confirmado ya es dinero cobrado: Ajustes no lo cambia ni lo borra. */
-const notConfirmed = or(isNull(s.entries.status), ne(s.entries.status, 'confirmed'));
-
 async function assertAccount(db: Db, userId: string, accountId: string) {
   const [row] = await db.select({ id: s.bankAccounts.id }).from(s.bankAccounts)
     .where(and(eq(s.bankAccounts.id, accountId), eq(s.bankAccounts.userId, userId))).limit(1);
   if (!row) throw new NotFoundError('Cuenta no encontrada');
 }
 
-async function assertRefs(db: Db, userId: string, kind: 'income' | 'expense', categoryId: string, accountId: string) {
+export async function assertRefs(db: Db, userId: string, kind: 'income' | 'expense', categoryId: string, accountId: string) {
   const [category] = await db.select({ kind: s.categories.kind }).from(s.categories)
     .where(and(eq(s.categories.id, categoryId), eq(s.categories.userId, userId))).limit(1);
   if (!category) throw new NotFoundError('Categoría no encontrada');
