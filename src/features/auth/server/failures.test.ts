@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
@@ -91,5 +92,16 @@ describe('claimLoginAttempt', () => {
   it('20 intentos a la vez → solo pasan 5', async () => {
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => claimLoginAttempt(db, EMAIL, client(`d${i}`), NOW)));
     expect(results.filter(Boolean)).toHaveLength(5);
+  });
+  it('el conocido espera su propio turno; los no conocidos comparten uno', async () => {
+    await db.transaction(async (tx) => {
+      // Los turnos se sueltan al acabar la transacción: dentro se pueden contar.
+      const turns = async () => (await tx.execute(sql`select 1 from pg_locks where locktype = 'advisory'`)).rows.length;
+      await claimLoginAttempt(tx, EMAIL, X, NOW);
+      await claimLoginAttempt(tx, EMAIL, Y, NOW);
+      expect(await turns()).toBe(1);
+      await claimLoginAttempt(tx, EMAIL, KNOWN, NOW);
+      expect(await turns()).toBe(2);
+    });
   });
 });

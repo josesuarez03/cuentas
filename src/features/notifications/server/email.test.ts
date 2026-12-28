@@ -34,4 +34,19 @@ describe('sendEmail', () => {
     expect(await sendEmail('a@b.es', msg)).toBe(false);
     expect(send.mock.calls[0][0].from).toBe('Kuadrix <avisos@kuadrix.dev>');
   });
+  it('del error registra solo el nombre y el código, nunca el mensaje', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_test');
+    vi.stubEnv('EMAIL_FROM', 'Kuadrix <avisos@kuadrix.dev>');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    send
+      .mockResolvedValueOnce({ data: null, error: { name: 'validation_error', statusCode: 403, message: 'Invalid `to`: ana@e2e.test' } })
+      .mockRejectedValueOnce(new TypeError('fetch ana@e2e.test'));
+    await sendEmail('ana@e2e.test', msg);
+    await sendEmail('ana@e2e.test', msg);
+    expect(log.mock.calls).toEqual([
+      ['No se ha enviado el correo:', 'validation_error', 403],
+      ['No se ha enviado el correo:', 'TypeError'],
+    ]);
+    log.mockRestore();
+  });
 });

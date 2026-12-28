@@ -37,16 +37,19 @@ export async function isLocked(db: Db, email: string, client: Client, now = new 
 export async function claimLoginAttempt(db: Db, email: string, client: Client, now = new Date()): Promise<boolean> {
   const to = normalizeEmail(email);
   const deviceHash = keyed('device', client.deviceId);
+  const knownDevice = await isKnownDevice(db, to, client.deviceId);
+  // Un conocido espera su propio turno: una avalancha que solo sabe el email no lo frena.
+  const turn = knownDevice ? `auth_failures:${to}:${deviceHash}` : `auth_failures:${to}`;
   return db.transaction(async (tx) => {
     // Sin este turno, varios intentos a la vez leerían la misma cuenta y pasarían del límite.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`auth_failures:${to}`}))`);
-    const knownDevice = await isKnownDevice(tx, to, client.deviceId);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${turn}))`);
     if (await lockedFor(tx, to, deviceHash, knownDevice, now)) return false;
     await tx.insert(s.authFailures).values({ email: to, deviceHash, knownDevice, createdAt: now });
     return true;
   });
 }
 
+/** No la combines con `claimLoginAttempt`, que ya apunta el fallo: contaría dos veces. */
 export async function recordFailure(db: Db, email: string, client: Client, now = new Date()): Promise<void> {
   await claimLoginAttempt(db, email, client, now);
 }

@@ -9,7 +9,7 @@ import { type Client, keyed } from './hash';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-const CODE_TTL_MS = 10 * MINUTE;
+export const CODE_TTL_MS = 10 * MINUTE;
 const MAX_ATTEMPTS = 3;
 const KEEP_MS = 2 * DAY;
 
