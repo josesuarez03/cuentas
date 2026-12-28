@@ -61,8 +61,8 @@
 - `year-month.ts`: `CYCLE_START_DAY = 28`; `yearMonthOf(d: IsoDate): YearMonth`; `monthRange(ym): { start: IsoDate; end: IsoDate }`; `formatMonthRange(ym): string`. `currentYearMonth` y `startOfMonth` conservan la firma.
 - `iso-date.ts`: `startOfDay(d: IsoDate, timeZone = 'Europe/Madrid'): Date`; `formatShortIso(d: IsoDate): string` («5 feb»).
 
-- [ ] **Step 0:** En `CLAUDE.md`, pon esta spec y este plan como «en curso» y sustituye «No empieces un plan 5 ni añadas funciones fuera del plan 4» por «No añadas funciones fuera del plan 5». Commit `docs: plan 5 en curso`.
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 0:** En `CLAUDE.md`, pon esta spec y este plan como «en curso» y sustituye «No empieces un plan 5 ni añadas funciones fuera del plan 4» por «No añadas funciones fuera del plan 5». Commit `docs: plan 5 en curso`.
+- [x] **Step 1: Pruebas que fallan**
 
 ```ts
 // year-month.test.ts
@@ -86,11 +86,11 @@ expect(paydayDate('2027-03', 31)).toBe('2027-02-26'); // 28/2 es domingo
 expect(paydayDate('2027-01', 27)).toBe('2027-01-27');
 ```
 
-- [ ] **Step 2:** `pnpm test src/lib` → FAIL (funciones inexistentes y valores antiguos).
-- [ ] **Step 3: Implementa.** `currentYearMonth` = `yearMonthOf(todayIso(now, tz))`. Mueve `offsetMinutes` a `iso-date.ts`; `startOfMonth(ym)` = `startOfDay(monthRange(ym).start)`. `paydayDate` parte del mes natural anterior si `day >= CYCLE_START_DAY`, y luego limita al último día y aplica la regla de festivos.
-- [ ] **Step 4:** En `MonthHeader`, bajo el `h1`, muestra `formatMonthRange(ym)` en `text-[13px] text-ink-muted`.
-- [ ] **Step 5:** `pnpm test`. Actualiza solo las pruebas cuyo valor esperado dependía del mes natural; si falla otra por otro motivo, es un error tuyo. → PASS. `pnpm tsc --noEmit` → sin errores.
-- [ ] **Step 6:** Commit `feat: el mes va del 28 al 27`.
+- [x] **Step 2:** `pnpm test src/lib` → FAIL (funciones inexistentes y valores antiguos).
+- [x] **Step 3: Implementa.** `currentYearMonth` = `yearMonthOf(todayIso(now, tz))`. Mueve `offsetMinutes` a `iso-date.ts`; `startOfMonth(ym)` = `startOfDay(monthRange(ym).start)`. `paydayDate` parte del mes natural anterior si `day >= CYCLE_START_DAY`, y luego limita al último día y aplica la regla de festivos.
+- [x] **Step 4:** En `MonthHeader`, bajo el `h1`, muestra `formatMonthRange(ym)` en `text-[13px] text-ink-muted`.
+- [x] **Step 5:** `pnpm test`. Actualiza solo las pruebas cuyo valor esperado dependía del mes natural; si falla otra por otro motivo, es un error tuyo. → PASS. `pnpm tsc --noEmit` → sin errores.
+- [x] **Step 6:** Commit `feat: el mes va del 28 al 27`.
 
 ---
 
@@ -107,15 +107,15 @@ expect(paydayDate('2027-01', 27)).toBe('2027-01-27');
 - `entries`: `cardInstallmentId: uuid | null` (único, `set null`), `loanId: uuid | null` (FK a `loans`, `set null`), `paysOn: date string | null` (solo suscripciones con tarjeta).
 - `userSettings`: `payrollMovedAt: timestamp | null`.
 
-- [ ] **Step 1: Prueba que falla:** inserta una compra con dos cuotas; repetir `(purchaseId, number)` rechaza; dos partidas con el mismo `cardInstallmentId` rechaza; borrar la compra borra sus cuotas.
-- [ ] **Step 2:** `pnpm test src/db` → FAIL.
-- [ ] **Step 3:** Añade columnas y tablas, y ejecuta `pnpm db:generate`.
-- [ ] **Step 4:** Añade a mano al final del SQL generado, separado con `--> statement-breakpoint`:
+- [x] **Step 1: Prueba que falla:** inserta una compra con dos cuotas; repetir `(purchaseId, number)` rechaza; dos partidas con el mismo `cardInstallmentId` rechaza; borrar la compra borra sus cuotas.
+- [x] **Step 2:** `pnpm test src/db` → FAIL.
+- [x] **Step 3:** Añade columnas y tablas, y ejecuta `pnpm db:generate`.
+- [x] **Step 4:** Añade a mano al final del SQL generado, separado con `--> statement-breakpoint`:
   - `charge_day = 5` en las cuentas `credit_card`;
   - `payment_account_id` = la cuenta `checking` del mismo `user_id` y banco (`lower(trim(bank))`), solo si hay exactamente una;
   - `entries.loan_id` para `loan_out` (mismo mes `lent_month_id`, cuenta, importe y nombre `'Préstamo a ' || person`) y `loan_repayment` (`repaid_month_id`, nombre `person || ' te devuelve'`), solo si la pareja es única en ambos sentidos.
-- [ ] **Step 5: Prueba del relleno:** aplica las migraciones 0000–0002 en PGlite, inserta una tarjeta BBVA con una corriente BBVA, otra tarjeta con dos corrientes de su banco, un préstamo claro y dos préstamos idénticos; aplica 0003 y comprueba: primera tarjeta enlazada, segunda `null`, préstamo claro enlazado, los idénticos `null`.
-- [ ] **Step 6:** `pnpm test src/db` → PASS. Commit `feat: esquema de compras con tarjeta`.
+- [x] **Step 5: Prueba del relleno:** aplica las migraciones 0000–0002 en PGlite, inserta una tarjeta BBVA con una corriente BBVA, otra tarjeta con dos corrientes de su banco, un préstamo claro y dos préstamos idénticos; aplica 0003 y comprueba: primera tarjeta enlazada, segunda `null`, préstamo claro enlazado, los idénticos `null`.
+- [x] **Step 6:** `pnpm test src/db` → PASS. Commit `feat: esquema de compras con tarjeta`.
 
 ---
 
@@ -131,17 +131,17 @@ expect(paydayDate('2027-01', 27)).toBe('2027-01-27');
 - `TodoItem` añade `href?: string`. `todoItems(view, wealth, today, earlyIncomes = [])`.
 - `useMonthStore` añade `current: YearMonth` y `syncCurrent(now?: Date): void`.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - Con nómina de día 28 y regla `before`, para `current = '2027-02'`: `today = '2027-02-25'` → `false` y no existe `2027-03`; `today = '2027-02-26'` → `true`, `2027-03` existe abierto y `2027-02` sigue abierto.
   - Llamarlo dos veces en paralelo (`Promise.all`) deja una sola nómina en `2027-03`.
   - `runDaily` con `now = 2027-02-26T07:00:00Z` prepara marzo y envía un aviso cuyo enlace contiene `/mes/2027-03?confirmar=`.
   - `todoItems` con un ingreso adelantado devuelve título `Nómina pendiente` y `href: '/mes/2027-03?confirmar=<id>'`, por delante de préstamos y saldos.
   - `MonthHeader`: «Mes siguiente» habilitado en el mes actual solo si `nextPrepared`; siempre deshabilitado en el preparado.
   - `syncCurrent`: si `ym === current` y el ciclo ha cambiado, ambos pasan al nuevo; si el usuario miraba otro mes, solo cambia `current`.
-- [ ] **Step 2:** `pnpm test src/features/{month,home,cron,notifications}` → FAIL.
-- [ ] **Step 3: Servidor.** La ruta y `runDaily` llaman a `prepareNextMonth` después de `rollMonth`. La ruta sirve `ym > current` solo si `findMonth` lo encuentra; si no, mantiene el 404. `notifyUser` añade a los candidatos los `pendingPaydays` del mes siguiente. Actualiza su comentario: el caso «no cubierto» ya lo está.
-- [ ] **Step 4: Cliente.** Inicio: si el aviso trae `href`, navega con `router.push`; si no, como ahora. `MonthScreen` y `HomeScreen` llaman a `syncCurrent()` en `visibilitychange` cuando la página vuelve a ser visible, y Inicio usa `current` del store.
-- [ ] **Step 5:** `pnpm test` → PASS. Commit `feat: el mes siguiente se prepara al cobrar por adelantado`.
+- [x] **Step 2:** `pnpm test src/features/{month,home,cron,notifications}` → FAIL.
+- [x] **Step 3: Servidor.** La ruta y `runDaily` llaman a `prepareNextMonth` después de `rollMonth`. La ruta sirve `ym > current` solo si `findMonth` lo encuentra; si no, mantiene el 404. `notifyUser` añade a los candidatos los `pendingPaydays` del mes siguiente. Actualiza su comentario: el caso «no cubierto» ya lo está.
+- [x] **Step 4: Cliente.** Inicio: si el aviso trae `href`, navega con `router.push`; si no, como ahora. `MonthScreen` y `HomeScreen` llaman a `syncCurrent()` en `visibilitychange` cuando la página vuelve a ser visible, y Inicio usa `current` del store.
+- [x] **Step 5:** `pnpm test` → PASS. Commit `feat: el mes siguiente se prepara al cobrar por adelantado`.
 
 ---
 
@@ -155,16 +155,16 @@ expect(paydayDate('2027-01', 27)).toBe('2027-01-27');
 - En `months.ts`: `insertRecurringInOpenMonths(db, userId, itemId, current: YearMonth): Promise<void>`: meses abiertos con `yearMonth >= current` en los que `occursIn` sea cierto; importe por la regla 5.1 (`lastAmounts`); `onConflictDoNothing`.
 - `createRecurring(db, userId, input, ym?)` y `setRecurringActive(db, userId, id, active, ym?)`, con `ym = currentYearMonth()`.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - Con `2027-01` y `2027-02` abiertos, crear «Netflix» mensual de 1299 la añade a ambos.
   - Una anual de marzo no se añade; una con `startMonth: '2027-02'` solo entra en febrero.
   - Un diciembre reabierto no la recibe.
   - Desactivar conserva la partida del mes. Reactivar no la duplica y, si se había eliminado, la vuelve a añadir.
   - `insertRecurringInOpenMonths` dos veces deja una sola partida.
-- [ ] **Step 2:** `pnpm test src/features/settings/server` → FAIL.
-- [ ] **Step 3:** Implementa, dentro de la transacción del alta o la reactivación. Las acciones de Ajustes sobre recurrentes invalidan también las consultas `['month']` y `wealthKey`.
-- [ ] **Step 4:** Texto de la sección: «Las altas y los cambios valen ya para este mes; las bajas, desde el mes que viene.»
-- [ ] **Step 5:** `pnpm test` → PASS. Commit `fix: una recurrente nueva aparece ya en el mes abierto`.
+- [x] **Step 2:** `pnpm test src/features/settings/server` → FAIL.
+- [x] **Step 3:** Implementa, dentro de la transacción del alta o la reactivación. Las acciones de Ajustes sobre recurrentes invalidan también las consultas `['month']` y `wealthKey`.
+- [x] **Step 4:** Texto de la sección: «Las altas y los cambios valen ya para este mes; las bajas, desde el mes que viene.»
+- [x] **Step 5:** `pnpm test` → PASS. Commit `fix: una recurrente nueva aparece ya en el mes abierto`.
 
 ---
 
