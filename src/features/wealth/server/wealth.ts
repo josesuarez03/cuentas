@@ -2,7 +2,7 @@ import { and, asc, eq, isNull, lt } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { NotFoundError } from '@/features/month/server/entries';
-import { buildWealth, flowOfEntry, type Flow } from '@/features/wealth/domain/estimate';
+import { buildWealth, flowsOfEntry, flowsOfPurchase, type Flow } from '@/features/wealth/domain/estimate';
 import type { WealthView } from '@/features/wealth/domain/types';
 
 const MAX_BALANCE_CENTS = 100_000_000;
@@ -23,8 +23,36 @@ export async function addBalanceSnapshot(
   await db.insert(s.balanceSnapshots).values({ accountId, balanceCents, date: now });
 }
 
+/** Las compras con tarjeta, cada una con las cuotas que conserva. */
+async function loadPurchases(db: Db, userId: string) {
+  const rows = await db.select({
+    id: s.cardPurchases.id,
+    accountId: s.cardPurchases.accountId,
+    payerAccountId: s.bankAccounts.paymentAccountId,
+    purchaseDate: s.cardPurchases.purchaseDate,
+    createdAt: s.cardPurchases.createdAt,
+    debtIncluded: s.cardPurchases.debtIncluded,
+    installment: {
+      chargeOn: s.cardInstallments.chargeOn,
+      amountCents: s.cardInstallments.amountCents,
+      assumedPaid: s.cardInstallments.assumedPaid,
+    },
+  }).from(s.cardInstallments)
+    .innerJoin(s.cardPurchases, eq(s.cardInstallments.purchaseId, s.cardPurchases.id))
+    .innerJoin(s.bankAccounts, eq(s.cardPurchases.accountId, s.bankAccounts.id))
+    .where(eq(s.cardPurchases.userId, userId));
+
+  const purchases = new Map<string, Parameters<typeof flowsOfPurchase>[0]>();
+  for (const { id, installment, ...purchase } of rows) {
+    const found = purchases.get(id);
+    if (found) found.installments.push(installment);
+    else purchases.set(id, { ...purchase, installments: [installment] });
+  }
+  return [...purchases.values()];
+}
+
 export async function getWealth(db: Db, userId: string, now: Date = new Date()): Promise<WealthView> {
-  const [accounts, snapshots, entryRows, pocketRows, fundRows, loanRows] = await Promise.all([
+  const [accounts, snapshots, entryRows, purchases, pocketRows, fundRows, loanRows] = await Promise.all([
     db.select({ id: s.bankAccounts.id, name: s.bankAccounts.name, type: s.bankAccounts.type })
       .from(s.bankAccounts)
       .where(eq(s.bankAccounts.userId, userId))
@@ -38,14 +66,20 @@ export async function getWealth(db: Db, userId: string, now: Date = new Date()):
       .where(eq(s.bankAccounts.userId, userId)),
     db.select({
       accountId: s.entries.accountId,
+      payerAccountId: s.bankAccounts.paymentAccountId,
+      yearMonth: s.months.yearMonth,
       kind: s.entries.kind,
       amountCents: s.entries.amountCents,
       status: s.entries.status,
       createdAt: s.entries.createdAt,
       confirmedAt: s.entries.confirmedAt,
+      cardInstallmentId: s.entries.cardInstallmentId,
+      paysOn: s.entries.paysOn,
     }).from(s.entries)
       .innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+      .innerJoin(s.bankAccounts, eq(s.entries.accountId, s.bankAccounts.id))
       .where(eq(s.months.userId, userId)),
+    loadPurchases(db, userId),
     db.select({
       accountId: s.pockets.accountId,
       amountCents: s.pocketExpenses.amountCents,
@@ -73,7 +107,8 @@ export async function getWealth(db: Db, userId: string, now: Date = new Date()):
   ]);
 
   const flows: Flow[] = [
-    ...entryRows.flatMap((e) => flowOfEntry(e) ?? []),
+    ...entryRows.flatMap(flowsOfEntry),
+    ...purchases.flatMap(flowsOfPurchase),
     ...pocketRows.map((p) => ({ accountId: p.accountId, cents: -p.amountCents, at: p.date })),
     ...fundRows.map((m) => ({ accountId: m.accountId, cents: m.amountCents, at: m.date })),
   ];

@@ -1,5 +1,6 @@
 import type { EntryKind } from '@/features/month/domain/month-calc';
-import { addMonths, currentYearMonth, startOfMonth } from '@/lib/year-month';
+import { startOfDay, todayIso, type IsoDate } from '@/lib/iso-date';
+import { addMonths, currentYearMonth, startOfMonth, type YearMonth } from '@/lib/year-month';
 import type { AccountType, PendingLoan, WealthPoint, WealthView } from './types';
 
 export interface Snapshot { accountId: string; balanceCents: number; date: Date }
@@ -14,25 +15,57 @@ interface BuildInput {
   now: Date;
 }
 
-export function flowOfEntry(e: {
+/** El recibo: baja de la cuenta que paga, si la hay, y reduce la deuda de la tarjeta en lo mismo. */
+function flowsOfCharge(accountId: string, payerAccountId: string | null, cents: number, chargeOn: IsoDate): Flow[] {
+  const at = startOfDay(chargeOn);
+  const card = { accountId, cents, at };
+  return payerAccountId ? [card, { accountId: payerAccountId, cents: -cents, at }] : [card];
+}
+
+export function flowsOfEntry(e: {
   accountId: string;
+  payerAccountId: string | null;
   kind: EntryKind;
   amountCents: number;
+  yearMonth: YearMonth;
   status: 'pending' | 'confirmed' | null;
+  cardInstallmentId: string | null;
+  paysOn: IsoDate | null;
   createdAt: Date;
   confirmedAt: Date | null;
-}): Flow | null {
+}): Flow[] {
+  if (e.cardInstallmentId) return []; // sale de su compra: flowsOfPurchase
   switch (e.kind) {
     case 'income':
       return e.status === 'confirmed'
-        ? { accountId: e.accountId, cents: e.amountCents, at: e.confirmedAt ?? e.createdAt }
-        : null;
+        ? [{ accountId: e.accountId, cents: e.amountCents, at: e.confirmedAt ?? e.createdAt }]
+        : [];
     case 'expense':
-    case 'loan_out':
-      return { accountId: e.accountId, cents: -e.amountCents, at: e.createdAt };
+    case 'loan_out': {
+      // Un mes preparado no gasta hasta que empieza.
+      const at = new Date(Math.max(e.createdAt.getTime(), startOfMonth(e.yearMonth).getTime()));
+      const spent = { accountId: e.accountId, cents: -e.amountCents, at };
+      return e.paysOn ? [spent, ...flowsOfCharge(e.accountId, e.payerAccountId, e.amountCents, e.paysOn)] : [spent];
+    }
     case 'loan_repayment':
-      return { accountId: e.accountId, cents: e.amountCents, at: e.createdAt };
+      return [{ accountId: e.accountId, cents: e.amountCents, at: e.createdAt }];
   }
+}
+
+export function flowsOfPurchase(p: {
+  accountId: string;
+  payerAccountId: string | null;
+  purchaseDate: IsoDate;
+  createdAt: Date;
+  debtIncluded: boolean;
+  installments: { chargeOn: IsoDate; amountCents: number; assumedPaid: boolean }[];
+}): Flow[] {
+  const owed = p.installments.filter((i) => !i.assumedPaid);
+  const charges = owed.flatMap((i) => flowsOfCharge(p.accountId, p.payerAccountId, i.amountCents, i.chargeOn));
+  if (p.debtIncluded || owed.length === 0) return charges;
+  // Apuntada el mismo día, la hora dice si va antes o después del saldo guardado ese día.
+  const at = todayIso(p.createdAt) === p.purchaseDate ? p.createdAt : startOfDay(p.purchaseDate);
+  return [{ accountId: p.accountId, cents: -owed.reduce((acc, i) => acc + i.amountCents, 0), at }, ...charges];
 }
 
 export function estimateAt(
@@ -59,17 +92,20 @@ export function estimateAt(
 const DAY = 86_400_000;
 const total = (rows: { estimatedCents: number | null }[]) => rows.reduce((acc, r) => acc + (r.estimatedCents ?? 0), 0);
 
+/** Último instante antes de `ym`: lo que cuenta desde las 00:00 del día 28 ya es de `ym`. */
+const justBefore = (ym: YearMonth) => new Date(startOfMonth(ym).getTime() - 1);
+
 export function buildWealth({ accounts, snapshots, flows, loans, now }: BuildInput): WealthView {
   const ym = currentYearMonth(now);
   const current = estimateAt(accounts, snapshots, flows, now);
-  const atStart = estimateAt(accounts, snapshots, flows, startOfMonth(ym));
+  const atStart = estimateAt(accounts, snapshots, flows, justBefore(ym));
   const comparable = current.some((r) => r.estimatedCents !== null)
     && current.every((r, i) => r.estimatedCents === null || atStart[i].estimatedCents !== null);
 
   const history: WealthPoint[] = [];
   for (let i = 5; i >= 0; i--) {
     const m = addMonths(ym, -i);
-    const rows = estimateAt(accounts, snapshots, flows, i === 0 ? now : startOfMonth(addMonths(m, 1)));
+    const rows = estimateAt(accounts, snapshots, flows, i === 0 ? now : justBefore(addMonths(m, 1)));
     if (rows.some((r) => r.estimatedCents !== null)) history.push({ yearMonth: m, totalCents: total(rows) });
   }
 
