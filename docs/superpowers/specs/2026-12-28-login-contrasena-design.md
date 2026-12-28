@@ -1,6 +1,6 @@
 # Entrar con email y contraseña — Diseño
 
-Fecha: 2026-12-28 · Estado: pendiente de aprobación de Jose
+Fecha: 2026-12-28 · Estado: aprobado por Jose el 2026-12-28
 
 Amplía la sección 2 de `2026-10-30-finanzas-personales-design.md`. **(D)** = decidido por Jose. **(P)** = propuesta o decisión nuestra, revisable.
 
