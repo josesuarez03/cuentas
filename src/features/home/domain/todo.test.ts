@@ -71,3 +71,22 @@ describe('nómina con día de cobro (5.8)', () => {
     expect(todoItems(v, null, '2026-12-22').map((t) => t.targetId)).toEqual(['b', 'a']);
   });
 });
+
+describe('ingreso adelantado del mes siguiente', () => {
+  const early = {
+    entryId: 'n1', recurringItemId: 'r1', name: 'Nómina', amountCents: 187000, yearMonth: '2027-03', paydayDate: '2027-02-26',
+  };
+  const settled = recomputeView({ ...base, categories: [] });
+
+  it('enlaza al mes preparado, por delante de préstamos y saldos', () => {
+    const items = todoItems(settled, wealth, '2027-02-26', [early]);
+    expect(items.map((t) => t.kind)).toEqual(['income', 'loan', 'balance']);
+    expect(items[0]).toEqual({
+      key: 'income:n1', kind: 'income', targetId: 'n1', title: 'Nómina pendiente', note: 'Cobro previsto el viernes 26 · +1.870,00 €',
+      actionText: 'Confirmar', actionLabel: 'Confirmar Nómina', doneText: null, href: '/mes/2027-03?confirmar=n1',
+    });
+  });
+  it('otro ingreso de ese mes que aún queda lejos no aparece', () => {
+    expect(todoItems(settled, null, '2027-02-26', [{ ...early, paydayDate: '2027-03-10' }])).toEqual([]);
+  });
+});

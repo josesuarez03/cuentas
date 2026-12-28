@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
@@ -44,5 +45,13 @@ describe('runDaily', () => {
     const summary = await runDaily(db, new Date('2026-12-24T07:00:00Z'), deps());   // jueves 24: cobro de las dos nóminas
     expect(summary).toMatchObject({ users: 2, sent: 1, errors: 1 });
     expect((await db.select().from(s.notificationsLog)).map((r) => r.userId)).toEqual(['u2']); // el de u1 queda libre para reintentar
+  });
+  it('cobro adelantado: prepara el mes siguiente y avisa con su enlace', async () => {
+    await db.update(s.recurringItems).set({ paydayDay: 28 }).where(eq(s.recurringItems.kind, 'income'));
+    const summary = await runDaily(db, new Date('2027-02-26T07:00:00Z'), deps());   // el 28 es domingo → viernes 26
+    expect(summary).toMatchObject({ sent: 1, errors: 0 });
+    expect((await findMonth(db, 'u1', '2027-02'))!.status).toBe('open');
+    expect((await findMonth(db, 'u1', '2027-03'))!.status).toBe('open');
+    expect(senders.email.mock.calls[0][1].text).toContain('/mes/2027-03?confirmar=');
   });
 });

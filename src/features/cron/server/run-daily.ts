@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { isAllowedEmail } from '@/features/auth/allowlist';
-import { rollMonth } from '@/features/month/server/lifecycle';
+import { prepareNextMonth, rollMonth } from '@/features/month/server/lifecycle';
 import { getUserCalendar } from '@/features/month/server/payday';
 import { notifyUser, type Senders } from '@/features/notifications/server/notify';
 import { todayIso } from '@/lib/iso-date';
@@ -28,6 +28,7 @@ export async function runDaily(db: Db, now: Date, deps: { baseUrl: string; sende
       const ym = currentYearMonth(now, cal.timezone);
       const today = todayIso(now, cal.timezone);
       const roll = await rollMonth(db, u.id, ym);
+      await prepareNextMonth(db, u.id, ym, today, cal.holidayRegion);
       const n = await notifyUser(db, u, today, ym, { region: cal.holidayRegion, ...deps });
       summary.monthsCreated += roll.created ? 1 : 0;
       summary.monthsClosed += roll.closed.length;

@@ -6,11 +6,22 @@ import { confirmIncomeAction, updateEntryAmountAction } from '@/features/month/s
 import type { ActionResult } from '@/features/month/server/action-result';
 import { withEntryAmount, withIncomeConfirmed, type MonthView } from '@/features/month/domain/month-view';
 import type { Upcoming } from '@/features/month/domain/upcoming';
+import type { PendingPayday } from '@/features/month/server/payday';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { wealthKey } from '@/features/wealth/domain/types';
 import { SAVE_ERROR } from '@/features/month/save-error';
+import { addMonths } from '@/lib/year-month';
 
-export type MonthResponse = { view: MonthView; catalog: Catalog; upcoming: Upcoming | null; upcomingLater: Upcoming | null };
+export type MonthResponse = {
+  view: MonthView;
+  catalog: Catalog;
+  upcoming: Upcoming | null;
+  upcomingLater: Upcoming | null;
+  /** El mes siguiente ya existe porque se ha adelantado un cobro. Solo en el mes actual. */
+  nextPrepared: boolean;
+  /** Ingresos pendientes de ese mes siguiente. */
+  earlyIncomes: PendingPayday[];
+};
 
 export class MonthFetchError extends Error {
   constructor(public status: number, message: string) {
@@ -77,6 +88,8 @@ export function useMonthMutation<V>(
     },
     onSettled: () => Promise.all([
       qc.invalidateQueries({ queryKey: monthKey(ym) }),
+      // La respuesta del mes anterior incluye los ingresos adelantados de este (`earlyIncomes`).
+      qc.invalidateQueries({ queryKey: monthKey(addMonths(ym, -1)) }),
       qc.invalidateQueries({ queryKey: wealthKey }),
       ...(options.alsoInvalidate ?? []).map((queryKey) => qc.invalidateQueries({ queryKey })),
     ]),

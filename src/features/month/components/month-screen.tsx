@@ -18,7 +18,8 @@ import { EmptyState } from '@/shared/components/empty-state';
 import { Button } from '@/shared/components/ui/button';
 import { MonthFetchError, useConfirmIncome, useMonth, useUpdateAmount } from '@/features/month/hooks/use-month';
 import { useSetMonthStatus } from '@/features/month/hooks/use-month-status';
-import { currentYearMonth, type YearMonth } from '@/lib/year-month';
+import { useSyncCurrentMonth } from '@/features/month/hooks/use-sync-current-month';
+import type { YearMonth } from '@/lib/year-month';
 import { useMonthStore } from '@/features/month/store/month-store';
 import { useOnline } from '@/shared/hooks/use-online';
 
@@ -26,6 +27,8 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
   const online = useOnline();
   const [pinned, setPinned] = useState(initialYm);
   const storeYm = useMonthStore((s) => s.ym);
+  const current = useMonthStore((s) => s.current);
+  useSyncCurrentMonth();
   const ym = pinned ?? storeYm;
   const query = useMonth(ym);
   const update = useUpdateAmount(ym);
@@ -48,7 +51,7 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
 
   const data = query.data;
   const open = data?.view.status === 'open';
-  const past = ym < currentYearMonth();
+  const past = ym < current;
 
   useEffect(() => {
     if (!confirmEntryId || !data || handled.current) return;
@@ -64,7 +67,7 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-1 flex-col md:max-w-2xl">
-      <MonthHeader />
+      <MonthHeader nextPrepared={query.data?.nextPrepared ?? false} />
       {query.isPending && <MonthSkeleton />}
       {query.isError && !query.data && (
         <div className="px-4 py-10 text-center">

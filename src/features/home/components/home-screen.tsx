@@ -1,6 +1,7 @@
 'use client';
 
 import { Plus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { todoItems } from '@/features/home/domain/todo';
@@ -9,13 +10,14 @@ import { AddEntrySheet, type AddMode } from '@/features/month/components/add-ent
 import { isMonthEmpty } from '@/features/month/domain/month-view';
 import { MonthFetchError, useConfirmIncome, useMonth } from '@/features/month/hooks/use-month';
 import { useMarkLoanRepaid } from '@/features/month/hooks/use-loans';
+import { useSyncCurrentMonth } from '@/features/month/hooks/use-sync-current-month';
 import { useMonthStore } from '@/features/month/store/month-store';
 import { UpdateBalanceSheet } from '@/features/wealth/components/update-balance-sheet';
 import type { AccountBalance } from '@/features/wealth/domain/types';
 import { useAddSnapshot, useWealth } from '@/features/wealth/hooks/use-wealth';
 import { todayIso } from '@/lib/iso-date';
 import { cn } from '@/lib/utils';
-import { currentYearMonth, formatMonthName, formatWeekdayDay } from '@/lib/year-month';
+import { formatMonthName, formatWeekdayDay } from '@/lib/year-month';
 import { EmptyState } from '@/shared/components/empty-state';
 import { Button } from '@/shared/components/ui/button';
 import { AvailableSummary } from './available-summary';
@@ -28,7 +30,9 @@ import { useOnline } from '@/shared/hooks/use-online';
 
 export function HomeScreen() {
   const online = useOnline();
-  const ym = currentYearMonth();
+  const router = useRouter();
+  useSyncCurrentMonth();
+  const ym = useMonthStore((s) => s.current);
   const query = useMonth(ym);
   const confirm = useConfirmIncome(ym);
   const resetMonth = useMonthStore((s) => s.reset);
@@ -44,7 +48,7 @@ export function HomeScreen() {
   const data = query.data;
   const view = data?.view;
   const empty = view ? isMonthEmpty(view) : false;
-  const todos = view ? todoItems(view, wealth.data ?? null, todayIso()) : [];
+  const todos = view ? todoItems(view, wealth.data ?? null, todayIso(), data?.earlyIncomes) : [];
   const pockets = view && !empty ? view.pockets : [];
   const upcoming = data?.upcoming && data.upcoming.items.length > 0 ? data.upcoming : null;
   const later = data?.upcomingLater && data.upcomingLater.items.length > 0 ? data.upcomingLater : null;
@@ -97,7 +101,8 @@ export function HomeScreen() {
               <AvailableSummary view={view} onAdd={() => openAdd('expense')} onOpenMonth={resetMonth} />
             )}
             <TodoCard items={todos} onAction={(t) => {
-              if (t.kind === 'income') {
+              if (t.href) router.push(t.href);
+              else if (t.kind === 'income') {
                 const entry = view.categories.flatMap((c) => c.entries).find((e) => e.id === t.targetId);
                 if (entry) setConfirmFor({ id: entry.id, name: entry.name, amountCents: entry.amountCents });
               }

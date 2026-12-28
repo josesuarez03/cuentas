@@ -1,7 +1,10 @@
-import { and, eq, isNull, lt } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lt } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { currentYearMonth, type YearMonth } from '@/lib/year-month';
+import { occursIn } from '@/features/month/domain/generation';
+import type { IsoDate } from '@/lib/iso-date';
+import { paydayDate } from '@/lib/payday';
+import { addMonths, currentYearMonth, type YearMonth } from '@/lib/year-month';
 import { NotFoundError } from './entries';
 import { ensureMonth, findMonth } from './months';
 
@@ -19,6 +22,24 @@ export async function rollMonth(db: Db, userId: string, current: YearMonth): Pro
       .returning({ ym: s.months.yearMonth });
     return { created: !existed, closed: rows.map((r) => r.ym) };
   });
+}
+
+/**
+ * Cobro adelantado (4.1): si ya ha llegado la fecha de cobro de algún ingreso del mes siguiente, lo crea.
+ * El actual sigue abierto; lo cierra `rollMonth` cuando empieza el siguiente.
+ */
+export async function prepareNextMonth(db: Db, userId: string, current: YearMonth, today: IsoDate, region: string): Promise<boolean> {
+  const next = addMonths(current, 1);
+  const incomes = await db.select().from(s.recurringItems)
+    .where(and(
+      eq(s.recurringItems.userId, userId),
+      eq(s.recurringItems.kind, 'income'),
+      eq(s.recurringItems.active, true),
+      isNotNull(s.recurringItems.paydayDay),
+    ));
+  const due = incomes.some((i) => occursIn(i, next).occurs && paydayDate(next, i.paydayDay as number, i.paydayRule, region) <= today);
+  if (due) await ensureMonth(db, userId, next);
+  return due;
 }
 
 async function setStatus(

@@ -19,6 +19,8 @@ describe('useMonthMutation', () => {
     result.current.mutate('x');
     await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: monthKey('2026-10') }));
     expect(spy).toHaveBeenCalledWith({ queryKey: wealthKey });
+    // el mes anterior lleva los ingresos adelantados de este
+    expect(spy).toHaveBeenCalledWith({ queryKey: monthKey('2026-09') });
   });
 });
 
