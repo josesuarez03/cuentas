@@ -1,4 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PGlite } from '@electric-sql/pglite';
+import { eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/pglite';
+import { migrate } from 'drizzle-orm/pglite/migrator';
 import { expect, it } from 'vitest';
 import { createTestDb } from '@/test/db';
 import { createFixture } from '@/test/fixtures';
@@ -56,4 +62,106 @@ it('suscripciones push, registro de avisos con ref_key único y meses reabiertos
   await db.delete(s.user).where(eq(s.user.id, f.userId));
   expect(await db.select().from(s.pushSubscriptions)).toEqual([]);
   expect(await db.select().from(s.notificationsLog)).toEqual([]);
+});
+
+it('compras con tarjeta: cuotas únicas, una partida por cuota y borrado en cascada', async () => {
+  const db = await createTestDb();
+  const f = await createFixture(db);
+  const [purchase] = await db.insert(s.cardPurchases).values({
+    userId: f.userId, accountId: f.accounts.principal, categoryId: f.categories.tarjeta,
+    name: 'Sofá', purchaseDate: '2026-12-20', installmentsTotal: 2,
+  }).returning();
+  expect(purchase).toMatchObject({ purchaseDate: '2026-12-20', debtIncluded: false, cancelledAt: null });
+
+  const [first] = await db.insert(s.cardInstallments).values([
+    { purchaseId: purchase.id, number: 1, chargeOn: '2027-01-05', amountCents: 5000 },
+    { purchaseId: purchase.id, number: 2, chargeOn: '2027-02-05', amountCents: 5000 },
+  ]).returning();
+  expect(first).toMatchObject({ chargeOn: '2027-01-05', assumedPaid: false });
+  await expect(
+    db.insert(s.cardInstallments).values({ purchaseId: purchase.id, number: 2, chargeOn: '2027-03-05', amountCents: 1 }),
+  ).rejects.toThrow();
+
+  const [month] = await db.insert(s.months).values({ userId: f.userId, yearMonth: '2027-01' }).returning();
+  const entry = {
+    monthId: month.id, kind: 'expense' as const, name: 'Sofá', categoryId: f.categories.tarjeta,
+    accountId: f.accounts.principal, amountCents: 5000, cardInstallmentId: first.id,
+  };
+  await db.insert(s.entries).values(entry);
+  await expect(db.insert(s.entries).values(entry)).rejects.toThrow();
+
+  await db.delete(s.cardPurchases).where(eq(s.cardPurchases.id, purchase.id));
+  expect(await db.select().from(s.cardInstallments)).toEqual([]);
+  const [kept] = await db.select().from(s.entries);
+  expect(kept.cardInstallmentId).toBeNull();
+});
+
+/** Copia de ./drizzle con las migraciones anteriores a la 0003, para sembrar datos «de antes». */
+function migrationsBefore0003(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'kuadrix-mig-'));
+  cpSync('./drizzle', dir, { recursive: true });
+  const path = join(dir, 'meta', '_journal.json');
+  const journal = JSON.parse(readFileSync(path, 'utf8')) as { entries: { idx: number }[] };
+  writeFileSync(path, JSON.stringify({ ...journal, entries: journal.entries.filter((e) => e.idx < 3) }));
+  return dir;
+}
+
+it('la migración 0003 rellena tarjetas y préstamos solo cuando la pareja es inequívoca', async () => {
+  const db = drizzle(new PGlite(), { schema: s });
+  const before = migrationsBefore0003();
+  await migrate(db, { migrationsFolder: before });
+  rmSync(before, { recursive: true });
+
+  // SQL a mano: el esquema de Drizzle ya tiene columnas que aquí aún no existen.
+  const id = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+  const [checkingBbva, cardBbva, cardIng, ing1, ing2, savingsN26, cardN26, category, lentMonth, repaidMonth] =
+    Array.from({ length: 10 }, (_, i) => id(i + 1));
+  await db.execute(sql`insert into "user" (id, name, email) values ('u1', 'Jose', 'u1@example.com'), ('u2', 'Ana', 'u2@example.com')`);
+  await db.execute(sql`insert into bank_accounts (id, user_id, name, bank, type) values
+    (${checkingBbva}, 'u1', 'Nómina', ' bbva ', 'checking'),
+    (${cardBbva}, 'u1', 'Visa', 'BBVA', 'credit_card'),
+    (${cardIng}, 'u1', 'Visa ING', 'ING', 'credit_card'),
+    (${ing1}, 'u1', 'ING 1', 'ING', 'checking'),
+    (${ing2}, 'u1', 'ING 2', 'ING', 'checking'),
+    (${savingsN26}, 'u1', 'N26 ahorro', 'N26', 'savings'),
+    (${cardN26}, 'u1', 'N26 tarjeta', 'N26', 'credit_card'),
+    (${id(20)}, 'u2', 'N26 de Ana', 'N26', 'checking')`);
+  await db.execute(sql`insert into categories (id, user_id, name, kind) values (${category}, 'u1', 'Préstamos', 'expense')`);
+  await db.execute(sql`insert into months (id, user_id, year_month) values
+    (${lentMonth}, 'u1', '2026-10'), (${repaidMonth}, 'u1', '2026-11')`);
+
+  const loan = async (n: number, person: string, repaid: string | null = null) => {
+    await db.execute(sql`insert into loans (id, user_id, person, amount_cents, account_id, lent_month_id, repaid_month_id)
+      values (${id(n)}, 'u1', ${person}, 20000, ${checkingBbva}, ${lentMonth}, ${repaid})`);
+  };
+  await loan(101, 'Juan', repaidMonth);
+  await loan(102, 'Eva', repaidMonth);
+  await loan(103, 'Eva', repaidMonth);
+  await loan(104, 'Luis');
+
+  const entry = async (n: number, month: string, kind: string, name: string) => {
+    await db.execute(sql`insert into entries (id, month_id, kind, name, category_id, account_id, amount_cents)
+      values (${id(n)}, ${month}, ${kind}, ${name}, ${category}, ${checkingBbva}, 20000)`);
+  };
+  await entry(201, lentMonth, 'loan_out', 'Préstamo a Juan');
+  await entry(202, repaidMonth, 'loan_repayment', 'Juan te devuelve');
+  await entry(203, lentMonth, 'loan_out', 'Préstamo a Eva');
+  await entry(204, lentMonth, 'loan_out', 'Préstamo a Eva');
+  await entry(205, repaidMonth, 'loan_repayment', 'Eva te devuelve');
+  await entry(206, repaidMonth, 'loan_repayment', 'Eva te devuelve');
+  // Un solo préstamo con dos partidas iguales: tampoco se sabe cuál es la suya.
+  await entry(207, lentMonth, 'loan_out', 'Préstamo a Luis');
+  await entry(208, lentMonth, 'loan_out', 'Préstamo a Luis');
+
+  await migrate(db, { migrationsFolder: './drizzle' });
+
+  const accounts = await db.select().from(s.bankAccounts);
+  const account = (accountId: string) => accounts.find((a) => a.id === accountId)!;
+  expect(account(cardBbva)).toMatchObject({ chargeDay: 5, paymentAccountId: checkingBbva });
+  expect(account(cardIng)).toMatchObject({ chargeDay: 5, paymentAccountId: null });
+  expect(account(cardN26)).toMatchObject({ chargeDay: 5, paymentAccountId: null });
+  expect(account(checkingBbva)).toMatchObject({ chargeDay: null, paymentAccountId: null });
+
+  const rows = await db.select().from(s.entries).orderBy(s.entries.id);
+  expect(rows.map((r) => r.loanId)).toEqual([id(101), id(101), null, null, null, null, null, null]);
 });

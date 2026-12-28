@@ -1,5 +1,5 @@
 import {
-  type AnyPgColumn, boolean, char, index, integer, pgEnum, pgTable, text, timestamp, unique, uuid,
+  type AnyPgColumn, boolean, char, date, index, integer, pgEnum, pgTable, text, timestamp, unique, uuid,
 } from 'drizzle-orm/pg-core';
 
 // ---------- Better Auth (tablas núcleo) ----------
@@ -67,6 +67,8 @@ export const bankAccounts = pgTable('bank_accounts', {
   bank: text('bank').notNull(),
   type: bankAccountType('type').notNull(),
   defaultSavingsPercent: integer('default_savings_percent').notNull().default(0),
+  chargeDay: integer('charge_day'),
+  paymentAccountId: uuid('payment_account_id').references((): AnyPgColumn => bankAccounts.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
 
@@ -112,6 +114,31 @@ export const monthSavingsSplit = pgTable('month_savings_split', {
   percent: integer('percent').notNull(),
 }, (t) => [unique('split_month_account').on(t.monthId, t.accountId)]);
 
+export const cardPurchases = pgTable('card_purchases', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: userRef(),
+  accountId: uuid('account_id').notNull().references(() => bankAccounts.id),
+  categoryId: uuid('category_id').notNull().references(() => categories.id),
+  name: text('name').notNull(),
+  purchaseDate: date('purchase_date', { mode: 'string' }).notNull(),
+  installmentsTotal: integer('installments_total').notNull(),
+  debtIncluded: boolean('debt_included').notNull().default(false),
+  cancelledAt: timestamp('cancelled_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (t) => [index('card_purchases_user').on(t.userId)]);
+
+export const cardInstallments = pgTable('card_installments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  purchaseId: uuid('purchase_id').notNull().references(() => cardPurchases.id, { onDelete: 'cascade' }),
+  number: integer('number').notNull(),
+  chargeOn: date('charge_on', { mode: 'string' }).notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  assumedPaid: boolean('assumed_paid').notNull().default(false),
+}, (t) => [
+  unique('card_installments_purchase_number').on(t.purchaseId, t.number),
+  index('card_installments_charge_on').on(t.chargeOn),
+]);
+
 export const entries = pgTable('entries', {
   id: uuid('id').primaryKey().defaultRandom(),
   monthId: uuid('month_id').notNull().references(() => months.id, { onDelete: 'cascade' }),
@@ -124,10 +151,15 @@ export const entries = pgTable('entries', {
   installmentNumber: integer('installment_number'),
   status: entryStatus('status'),
   confirmedAt: timestamp('confirmed_at'),
+  cardInstallmentId: uuid('card_installment_id').references(() => cardInstallments.id, { onDelete: 'set null' }),
+  loanId: uuid('loan_id').references(() => loans.id, { onDelete: 'set null' }),
+  /** Solo suscripciones con tarjeta: día en que se cargan. */
+  paysOn: date('pays_on', { mode: 'string' }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, (t) => [
   index('entries_month').on(t.monthId),
   unique('entries_month_item').on(t.monthId, t.recurringItemId),
+  unique('entries_card_installment').on(t.cardInstallmentId),
 ]);
 
 export const funds = pgTable('funds', {
@@ -195,6 +227,7 @@ export const userSettings = pgTable('user_settings', {
   holidayRegion: text('holiday_region').notNull().default('ES-MD'),
   emailNotifications: boolean('email_notifications').notNull().default(true),
   pushNotifications: boolean('push_notifications').notNull().default(false),
+  payrollMovedAt: timestamp('payroll_moved_at'),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 
