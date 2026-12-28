@@ -2,12 +2,14 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { confirmIncomeAction, updateEntryAmountAction } from '@/features/month/server/actions';
+import { confirmIncomeAction, deleteEntryAction, restoreEntryAction, updateEntryAction } from '@/features/month/server/actions';
 import type { ActionResult } from '@/features/month/server/action-result';
-import { withEntryAmount, withIncomeConfirmed, type MonthView } from '@/features/month/domain/month-view';
+import type { DeletedEntry, DeleteScope, EntryPatch } from '@/features/month/server/edit-entries';
+import { mapEntries, withEntryAmount, withIncomeConfirmed, type EntryView, type MonthView } from '@/features/month/domain/month-view';
 import type { Upcoming } from '@/features/month/domain/upcoming';
 import type { PendingPayday } from '@/features/month/server/payday';
 import type { Catalog } from '@/features/catalog/server/catalog';
+import { settingsKey } from '@/features/settings/domain/types';
 import { wealthKey } from '@/features/wealth/domain/types';
 import { SAVE_ERROR } from '@/features/month/save-error';
 import { addMonths } from '@/lib/year-month';
@@ -54,22 +56,35 @@ export function useMonth(ym: string) {
 /** Error con texto ya pensado para el usuario (viene del `ActionResult`). */
 export class SaveError extends Error {}
 
-export async function runAction(action: () => Promise<ActionResult>): Promise<void> {
+export async function runAction<R extends ActionResult>(action: () => Promise<R>): Promise<Extract<R, { ok: true }>> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new SaveError(SAVE_ERROR);
-  let result: ActionResult;
+  let result: R;
   try {
     result = await action();
   } catch {
     throw new SaveError(SAVE_ERROR);
   }
   if (!result.ok) throw new SaveError(result.error);
+  return result as Extract<R, { ok: true }>;
 }
 
-export function useMonthMutation<V>(
+/** Para los botones de un aviso, que admiten un segundo toque mientras se cierra. */
+export function once(fn: () => void): () => void {
+  let used = false;
+  return () => {
+    if (used) return;
+    used = true;
+    fn();
+  };
+}
+
+type QueryKeys = readonly (readonly unknown[])[];
+
+export function useMonthMutation<V, R extends ActionResult>(
   ym: string,
-  action: (vars: V) => Promise<ActionResult>,
+  action: (vars: V) => Promise<R>,
   apply: (view: MonthView, vars: V) => MonthView,
-  options: { alsoInvalidate?: readonly (readonly unknown[])[] } = {},
+  options: { alsoInvalidate?: QueryKeys | ((vars: V) => QueryKeys) } = {},
 ) {
   const qc = useQueryClient();
   const mutation = useMutation({
@@ -83,25 +98,49 @@ export function useMonthMutation<V>(
     onError: (error, vars, context) => {
       if (context?.previous) qc.setQueryData(monthKey(ym), context.previous);
       toast.error(error instanceof SaveError ? error.message : SAVE_ERROR, {
-        action: { label: 'Reintentar', onClick: () => mutation.mutate(vars) },
+        action: { label: 'Reintentar', onClick: once(() => mutation.mutate(vars)) },
       });
     },
-    onSettled: () => Promise.all([
+    onSettled: (_data, _error, vars) => Promise.all([
       qc.invalidateQueries({ queryKey: monthKey(ym) }),
       // La respuesta del mes anterior incluye los ingresos adelantados de este (`earlyIncomes`).
       qc.invalidateQueries({ queryKey: monthKey(addMonths(ym, -1)) }),
       qc.invalidateQueries({ queryKey: wealthKey }),
-      ...(options.alsoInvalidate ?? []).map((queryKey) => qc.invalidateQueries({ queryKey })),
+      ...(typeof options.alsoInvalidate === 'function' ? options.alsoInvalidate(vars) : options.alsoInvalidate ?? []).map((queryKey) => qc.invalidateQueries({ queryKey })),
     ]),
   });
   return mutation;
 }
 
-export function useUpdateAmount(ym: string) {
+/** Una recurrente puede estar en cualquier mes, y su plantilla en Ajustes. */
+const recurringKeys: QueryKeys = [['month'], settingsKey];
+
+export function useUpdateEntry(ym: string) {
   return useMonthMutation(
     ym,
-    ({ entryId, amountCents }: { entryId: string; amountCents: number }) => updateEntryAmountAction(entryId, amountCents),
-    (view, { entryId, amountCents }) => withEntryAmount(view, entryId, amountCents),
+    ({ entry, patch }: { entry: EntryView; patch: EntryPatch }) => updateEntryAction(entry.id, patch),
+    (view, { entry, patch }) => mapEntries(view, (e) => (e.id === entry.id ? { ...e, ...patch } : e)),
+    { alsoInvalidate: ({ entry }) => (entry.recurringItemId ? recurringKeys : []) },
+  );
+}
+
+export function useDeleteEntry(ym: string) {
+  return useMonthMutation(
+    ym,
+    ({ entry, scope }: { entry: EntryView; scope: DeleteScope }) => deleteEntryAction(entry.id, scope),
+    (view, { entry }) => mapEntries(view, (e) => (e.id === entry.id ? null : e)),
+    { alsoInvalidate: ({ entry }) => (entry.recurringItemId ? recurringKeys : []) },
+  );
+}
+
+/** Sin cambio optimista: la partida vuelve con otro id. */
+export function useRestoreEntry(ym: string) {
+  return useMonthMutation(
+    ym,
+    (deleted: DeletedEntry) => restoreEntryAction(deleted),
+    (view) => view,
+    // Se puede deshacer después de pasar a otro mes.
+    { alsoInvalidate: (deleted) => [monthKey(deleted.yearMonth)] },
   );
 }
 

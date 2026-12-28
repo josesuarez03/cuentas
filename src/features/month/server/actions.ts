@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db } from '@/db';
 import { isYearMonth } from '@/lib/year-month';
 import {
-  addOneOffEntry, confirmIncome, setSavingsSplit, updateEntryAmount, type NewOneOffEntry,
+  addOneOffEntry, confirmIncome, setSavingsSplit, type NewOneOffEntry,
 } from '@/features/month/server/entries';
 import {
   deleteEntry, restoreEntry, updateEntry, type DeletedEntry, type DeleteScope, type EntryPatch,
@@ -12,18 +12,6 @@ import {
 import { requireUser } from '@/features/auth/session';
 import { cents, positiveCents } from '@/features/month/domain/amount-schema';
 import { toResult, type ActionResult } from './action-result';
-
-export async function updateEntryAmountAction(entryId: string, amountCents: number): Promise<ActionResult> {
-  const user = await requireUser();
-  const parsed = z.object({ entryId: z.uuid(), amountCents: cents }).safeParse({ entryId, amountCents });
-  if (!parsed.success) return { ok: false, error: 'Importe no válido.' };
-  try {
-    await updateEntryAmount(db, user.id, parsed.data.entryId, parsed.data.amountCents);
-    return { ok: true };
-  } catch (error) {
-    return toResult(error);
-  }
-}
 
 const patchSchema = z.object({
   name: z.string().trim().min(1).max(80),

@@ -21,17 +21,6 @@ export async function openMonth(db: Db, userId: string, ym: YearMonth) {
   return month;
 }
 
-export async function updateEntryAmount(db: Db, userId: string, entryId: string, amountCents: number) {
-  assertAmount(amountCents);
-  const [row] = await db.select({ status: s.months.status, cardInstallmentId: s.entries.cardInstallmentId })
-    .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
-    .where(and(eq(s.entries.id, entryId), eq(s.months.userId, userId)));
-  if (!row) throw new NotFoundError('Partida no encontrada');
-  if (row.status === 'closed') throw new ClosedMonthError('El mes está cerrado');
-  if (row.cardInstallmentId) throw new RangeError('Las compras con tarjeta no se pueden cambiar aquí.');
-  await db.update(s.entries).set({ amountCents }).where(eq(s.entries.id, entryId));
-}
-
 /**
  * Lleva el importe nuevo de una recurrente a los meses abiertos posteriores, salvo donde ya se editó o confirmó.
  * `edited` es la partida antes del cambio. En las recurrentes a cuotas el importe solo vale para su mes.

@@ -5,23 +5,30 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AddEntrySheet, type AddMode } from '@/features/month/components/add-entry-sheet';
+import { DeleteEntryDialog } from '@/features/month/components/delete-entry-dialog';
+import { EditEntrySheet } from '@/features/month/components/edit-entry-sheet';
 import { FundSpendDialog } from '@/features/month/components/fund-spend-dialog';
 import { ConfirmIncomeDialog } from '@/features/month/components/confirm-income-dialog';
 import { AvailableBar } from '@/features/month/components/available-bar';
 import { CategoryList } from '@/features/month/components/category-list';
-import { MonthHeader } from '@/features/month/components/month-header';
+import { MONTH_TITLE_ID, MonthHeader } from '@/features/month/components/month-header';
 import { MonthSkeleton } from '@/features/month/components/month-skeleton';
 import { SplitDialog } from '@/features/month/components/split-dialog';
 import { confirmTarget } from '@/features/month/domain/confirm-target';
-import { isMonthEmpty } from '@/features/month/domain/month-view';
+import { isMonthEmpty, type EntryView } from '@/features/month/domain/month-view';
 import { EmptyState } from '@/shared/components/empty-state';
 import { Button } from '@/shared/components/ui/button';
-import { MonthFetchError, useConfirmIncome, useMonth, useUpdateAmount } from '@/features/month/hooks/use-month';
+import {
+  MonthFetchError, once, useConfirmIncome, useDeleteEntry, useMonth, useRestoreEntry, useUpdateEntry,
+} from '@/features/month/hooks/use-month';
 import { useSetMonthStatus } from '@/features/month/hooks/use-month-status';
 import { useSyncCurrentMonth } from '@/features/month/hooks/use-sync-current-month';
+import type { DeleteScope } from '@/features/month/server/edit-entries';
 import type { YearMonth } from '@/lib/year-month';
 import { useMonthStore } from '@/features/month/store/month-store';
 import { useOnline } from '@/shared/hooks/use-online';
+
+const swipeRowIds = () => [...document.querySelectorAll('[data-slot="swipe-row"]')].map((row) => row.id);
 
 export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMonth; confirmEntryId?: string | null }) {
   const online = useOnline();
@@ -31,12 +38,20 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
   useSyncCurrentMonth();
   const ym = pinned ?? storeYm;
   const query = useMonth(ym);
-  const update = useUpdateAmount(ym);
+  const update = useUpdateEntry(ym);
+  const remove = useDeleteEntry(ym);
+  const restore = useRestoreEntry(ym);
   const status = useSetMonthStatus(ym);
   const [splitOpen, setSplitOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addMode, setAddMode] = useState<AddMode>('expense');
   const [fundId, setFundId] = useState<string | null>(null);
+  // La partida se conserva al cerrar para que la hoja y el diálogo no se vacíen mientras salen.
+  const [selected, setSelected] = useState<EntryView | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  /** Filas a las que puede volver el foco, por preferencia: la tocada y las que la siguen. */
+  const focusRows = useRef<string[]>([]);
   const confirm = useConfirmIncome(ym);
   const router = useRouter();
   const handled = useRef(false);
@@ -64,6 +79,37 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
       router.replace('/mes', { scroll: false });
     }
   }, [confirmEntryId, data, router]);
+
+  function select(entry: EntryView) {
+    const rows = swipeRowIds();
+    focusRows.current = rows.slice(rows.indexOf(entry.id));
+    setSelected(entry);
+  }
+
+  function returnFocus(event?: Event) {
+    event?.preventDefault();
+    const row = focusRows.current.map((id) => document.getElementById(id)).find((el) => el !== null);
+    (row ?? document.getElementById(MONTH_TITLE_ID))?.focus();
+  }
+
+  function removeEntry(entry: EntryView, scope: DeleteScope) {
+    focusRows.current = focusRows.current.filter((id) => id !== entry.id);
+    remove.mutateAsync({ entry, scope }).then(({ deleted }) => {
+      toast.success(`${entry.name} eliminada.`, deleted
+        ? { action: { label: 'Deshacer', onClick: once(() => restore.mutate(deleted)) } }
+        : undefined);
+    }, () => undefined);
+  }
+
+  /** Dice si pregunta antes: una recurrente necesita el alcance. */
+  function requestDelete(entry: EntryView): boolean {
+    if (entry.recurringItemId) {
+      setDeleteOpen(true);
+      return true;
+    }
+    removeEntry(entry, 'month');
+    return false;
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-1 flex-col md:max-w-2xl">
@@ -101,7 +147,15 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
           <main className="flex-1 px-4 pb-4 md:px-6">
             <CategoryList
               view={data.view}
-              onAmountChange={(entryId, amountCents) => update.mutate({ entryId, amountCents })}
+              onEdit={(entry) => {
+                select(entry);
+                setEditOpen(true);
+              }}
+              onDelete={(entry) => {
+                select(entry);
+                if (!requestDelete(entry)) returnFocus();
+              }}
+              onPurchase={() => undefined}
               onAddPocketExpense={() => {
                 setAddMode('pocket');
                 setAddOpen(true);
@@ -142,6 +196,33 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
       ))}
       {data && (
         <>
+          {selected && (
+            <>
+              <EditEntrySheet
+                open={editOpen}
+                entry={selected}
+                catalog={data.catalog}
+                onOpenChange={setEditOpen}
+                onSave={(patch) => update.mutate({ entry: selected, patch })}
+                onDelete={() => {
+                  setEditOpen(false);
+                  requestDelete(selected);
+                }}
+                onCloseAutoFocus={(event) => {
+                  // Si se ha abierto el diálogo de eliminar, el foco es suyo.
+                  if (deleteOpen) event.preventDefault();
+                  else returnFocus(event);
+                }}
+              />
+              <DeleteEntryDialog
+                open={deleteOpen}
+                name={selected.name}
+                onOpenChange={setDeleteOpen}
+                onDelete={(scope) => removeEntry(selected, scope)}
+                onCloseAutoFocus={returnFocus}
+              />
+            </>
+          )}
           <SplitDialog
             open={splitOpen}
             onOpenChange={setSplitOpen}

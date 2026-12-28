@@ -8,7 +8,7 @@ import { SAVE_ERROR } from '@/features/month/save-error';
 import { monthKey, runAction, useMonthMutation } from './use-month';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
-vi.mock('@/features/month/server/actions', () => ({ confirmIncomeAction: vi.fn(), updateEntryAmountAction: vi.fn() }));
+vi.mock('@/features/month/server/actions', () => ({ confirmIncomeAction: vi.fn() }));
 
 describe('useMonthMutation', () => {
   it('al terminar invalida también el patrimonio', async () => {

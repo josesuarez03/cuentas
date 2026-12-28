@@ -5,7 +5,8 @@ import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
 import { getCatalog } from '@/features/catalog/server/catalog';
-import { addOneOffEntry, ClosedMonthError, confirmIncome, NotFoundError, setSavingsSplit, updateEntryAmount } from './entries';
+import { updateEntry } from './edit-entries';
+import { addOneOffEntry, ClosedMonthError, confirmIncome, NotFoundError, setSavingsSplit } from './entries';
 import { ensureMonth, getMonthView } from './months';
 
 let db: Db;
@@ -100,7 +101,8 @@ describe('confirmIncome', () => {
       expect(await nominaOf(february)).toMatchObject({ amountCents: 190000, status: 'pending' });
     });
     it('respeta el importe editado en el preparado', async () => {
-      await updateEntryAmount(db, f.userId, (await nominaOf(february)).id, 200000);
+      const prepared = await nominaOf(february);
+      await updateEntry(db, f.userId, prepared.id, { ...prepared, amountCents: 200000 });
       await confirmIncome(db, f.userId, (await nominaOf(january)).id, 190000);
       expect((await nominaOf(february)).amountCents).toBe(200000);
     });
@@ -115,24 +117,6 @@ describe('confirmIncome', () => {
       await confirmIncome(db, f.userId, id, 190000);
       expect(await nominaOf(february)).toMatchObject({ amountCents: 187000, status: 'pending' });
     });
-  });
-});
-
-describe('updateEntryAmount', () => {
-  it('cambia el importe', async () => {
-    await updateEntryAmount(db, f.userId, (await gasEntry()).id, 3100);
-    expect((await gasEntry()).amountCents).toBe(3100);
-  });
-  it('no deja tocar partidas de otro usuario', async () => {
-    await createFixture(db, 'u2');
-    await expect(updateEntryAmount(db, 'u2', (await gasEntry()).id, 1)).rejects.toBeInstanceOf(NotFoundError);
-  });
-  it('no deja tocar un mes cerrado', async () => {
-    await db.update(s.months).set({ status: 'closed' }).where(eq(s.months.id, monthId));
-    await expect(updateEntryAmount(db, f.userId, (await gasEntry()).id, 1)).rejects.toBeInstanceOf(ClosedMonthError);
-  });
-  it('rechaza importes no enteros o negativos', async () => {
-    await expect(updateEntryAmount(db, f.userId, (await gasEntry()).id, -1)).rejects.toBeInstanceOf(RangeError);
   });
 });
 

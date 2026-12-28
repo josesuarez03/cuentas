@@ -4,7 +4,8 @@ import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
-import { ClosedMonthError, NotFoundError, updateEntryAmount } from './entries';
+import { updateEntry } from './edit-entries';
+import { ClosedMonthError, NotFoundError } from './entries';
 import { closeMonth, prepareNextMonth, reopenMonth, rollMonth } from './lifecycle';
 import { ensureMonth, findMonth } from './months';
 
@@ -52,7 +53,7 @@ describe('rollMonth', () => {
     const id = await ensureMonth(db, f.userId, '2026-10');
     await rollMonth(db, f.userId, '2026-11');
     const [gas] = await db.select().from(s.entries).where(and(eq(s.entries.monthId, id), eq(s.entries.recurringItemId, f.items.gas)));
-    await expect(updateEntryAmount(db, f.userId, gas.id, 3000)).rejects.toBeInstanceOf(ClosedMonthError);
+    await expect(updateEntry(db, f.userId, gas.id, { ...gas, amountCents: 3000 })).rejects.toBeInstanceOf(ClosedMonthError);
   });
 });
 

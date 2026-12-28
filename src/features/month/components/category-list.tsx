@@ -1,6 +1,5 @@
 'use client';
 
-import type { ReactNode } from 'react';
 import { pocketProgress, signOf, type CategoryGroup, type EntryView, type MonthView, type PocketView } from '@/features/month/domain/month-view';
 import { formatShortIso } from '@/lib/iso-date';
 import { formatEuros } from '@/lib/money';
@@ -8,8 +7,11 @@ import { cn } from '@/lib/utils';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/shared/components/ui/accordion';
 import { Button } from '@/shared/components/ui/button';
 import { Progress } from '@/shared/components/ui/progress';
-import { AmountEditor } from './amount-editor';
+import { SwipeGroup, SwipeRow } from '@/shared/components/swipe-row';
 import { useOnline } from '@/shared/hooks/use-online';
+
+/** Alto libre: el que fija el acordeón al abrirse dejaría un hueco al eliminar una fila. */
+const ROWS = 'h-auto pb-0';
 
 const listFormat = new Intl.ListFormat('es', { type: 'conjunction' });
 
@@ -36,15 +38,16 @@ function categoryNote(c: CategoryGroup): { note: string; tone: 'muted' | 'aviso'
   return { note: `${c.entries.length} partidas`, tone: 'muted' };
 }
 
-function EntryRow({ entry, children }: { entry: EntryView; children: ReactNode }) {
+/** Va dentro de un botón: solo admite `span`. */
+function EntryLine({ entry, amount }: { entry: EntryView; amount: string }) {
   return (
-    <div className="flex min-h-12 items-center gap-2 border-t border-line py-1">
+    <span className="flex min-h-12 items-center gap-2 py-1">
       <span className="flex-1 text-[15px] leading-[22px]">
         {entry.name}
         <span className={cn('block text-[13px] leading-[18px]', entry.status === 'pending' ? 'text-aviso' : 'text-ink-muted')}>{entry.note}</span>
       </span>
-      {children}
-    </div>
+      <span className={cn('text-[15px] font-medium', signOf(entry.kind) > 0 && 'text-positivo')}>{amount}</span>
+    </span>
   );
 }
 
@@ -73,9 +76,12 @@ function PocketRow({ pocket }: { pocket: PocketView }) {
   );
 }
 
-export function CategoryList({ view, onAmountChange, onAddPocketExpense, onSpendFund }: {
+export function CategoryList({ view, onEdit, onDelete, onPurchase, onAddPocketExpense, onSpendFund }: {
   view: MonthView;
-  onAmountChange: (entryId: string, amountCents: number) => void;
+  onEdit: (entry: EntryView) => void;
+  onDelete: (entry: EntryView) => void;
+  /** Las compras se editan y eliminan enteras, no por su partida. */
+  onPurchase: (entry: EntryView) => void;
   onAddPocketExpense?: () => void;
   onSpendFund?: (fundId: string) => void;
 }) {
@@ -83,91 +89,99 @@ export function CategoryList({ view, onAmountChange, onAddPocketExpense, onSpend
   const editable = view.status === 'open' && online;
   const pocketsLeft = view.pockets.reduce((acc, p) => acc + p.limitCents - p.spentCents, 0);
 
-  const entryRow = (e: EntryView) => (
-    <EntryRow key={e.id} entry={e}>
-      {/* El importe de una cuota no se cambia aquí: el servidor lo rechaza. */}
-      {editable && e.origin !== 'purchase' ? (
-        <AmountEditor cents={e.amountCents} label={e.name} sign={signOf(e.kind)} onSave={(cents) => onAmountChange(e.id, cents)} />
-      ) : (
-        <span className="text-[15px] font-medium">{formatEuros(signOf(e.kind) * e.amountCents, { sign: true })}</span>
-      )}
-    </EntryRow>
-  );
+  const entryRow = (e: EntryView, amount = formatEuros(signOf(e.kind) * e.amountCents, { sign: true })) => {
+    const edit = () => (e.purchaseId ? onPurchase(e) : onEdit(e));
+    const remove = () => (e.purchaseId ? onPurchase(e) : onDelete(e));
+    return (
+      <div key={e.id} className="border-t border-line">
+        <SwipeRow
+          id={e.id}
+          label={`Editar ${e.name}`}
+          onPress={edit}
+          disabled={!editable}
+          actions={e.locked ? [] : [
+            { label: 'Editar', tone: 'neutral', onSelect: edit },
+            { label: 'Eliminar', tone: 'danger', onSelect: remove },
+          ]}
+        >
+          <EntryLine entry={e} amount={amount} />
+        </SwipeRow>
+      </div>
+    );
+  };
 
   return (
-    <Accordion type="multiple" className="flex flex-col">
-      {view.categories.map((c) => {
-        const { note, tone } = categoryNote(c);
-        return (
-          <AccordionItem key={c.id} value={`category-${c.id}`} className="border-b border-line">
-            <Summary title={c.name} note={note} noteTone={tone} amount={c.totalCents} />
-            <AccordionContent className="pb-0">
-              {c.entries.map(entryRow)}
+    <SwipeGroup>
+      <Accordion type="multiple" className="flex flex-col">
+        {view.categories.map((c) => {
+          const { note, tone } = categoryNote(c);
+          return (
+            <AccordionItem key={c.id} value={`category-${c.id}`} className="border-b border-line">
+              <Summary title={c.name} note={note} noteTone={tone} amount={c.totalCents} />
+              <AccordionContent className={ROWS}>
+                {c.entries.map((e) => entryRow(e))}
+              </AccordionContent>
+            </AccordionItem>
+          );
+        })}
+
+        {view.cards.map((c) => (
+          <AccordionItem key={c.accountId} value={`card-${c.accountId}`} className="border-b border-line">
+            <Summary title={c.name} note={`Se cobra el ${formatShortIso(c.chargeOn)}`} amount={c.totalCents} />
+            <AccordionContent className={ROWS}>{c.entries.map((e) => entryRow(e))}</AccordionContent>
+          </AccordionItem>
+        ))}
+
+        {view.nextStatements.map((n) => (
+          <AccordionItem key={n.accountId} value={`next-${n.accountId}`} className="border-b border-line">
+            <Summary
+              title={view.nextStatements.length > 1 ? `Próximo recibo · ${n.name}` : 'Próximo recibo'}
+              note={`${formatShortIso(n.chargeOn)} · no resta aún`}
+              amount={n.totalCents}
+              signed={false}
+            />
+            <AccordionContent className={ROWS}>
+              {n.entries.map((e) => entryRow(e, formatEuros(e.amountCents)))}
             </AccordionContent>
           </AccordionItem>
-        );
-      })}
+        ))}
 
-      {view.cards.map((c) => (
-        <AccordionItem key={c.accountId} value={`card-${c.accountId}`} className="border-b border-line">
-          <Summary title={c.name} note={`Se cobra el ${formatShortIso(c.chargeOn)}`} amount={c.totalCents} />
-          <AccordionContent className="pb-0">{c.entries.map(entryRow)}</AccordionContent>
-        </AccordionItem>
-      ))}
+        {view.pockets.length > 0 && (
+          <AccordionItem value="pockets" className="border-b border-line">
+            <Summary
+              title={listFormat.format(view.pockets.map((p) => p.name))}
+              note={pocketsLeft < 0 ? `Te has pasado ${formatEuros(-pocketsLeft)}` : `Te quedan ${formatEuros(pocketsLeft)}`}
+              noteTone={pocketsLeft < 0 ? 'alerta' : 'muted'}
+              amount={-view.calc.pocketsCents}
+            />
+            <AccordionContent className="pb-0">
+              {view.pockets.map((p) => <PocketRow key={p.id} pocket={p} />)}
+              {editable && onAddPocketExpense && (
+                <Button variant="link" className="min-h-11 px-0 text-tinta" onClick={onAddPocketExpense}>Apuntar gasto</Button>
+              )}
+            </AccordionContent>
+          </AccordionItem>
+        )}
 
-      {view.nextStatements.map((n) => (
-        <AccordionItem key={n.accountId} value={`next-${n.accountId}`} className="border-b border-line">
-          <Summary
-            title={view.nextStatements.length > 1 ? `Próximo recibo · ${n.name}` : 'Próximo recibo'}
-            note={`${formatShortIso(n.chargeOn)} · no resta aún`}
-            amount={n.totalCents}
-            signed={false}
-          />
-          <AccordionContent className="pb-0">
-            {n.entries.map((e) => (
-              <EntryRow key={e.id} entry={e}>
-                <span className="text-[15px] font-medium">{formatEuros(e.amountCents)}</span>
-              </EntryRow>
-            ))}
-          </AccordionContent>
-        </AccordionItem>
-      ))}
-
-      {view.pockets.length > 0 && (
-        <AccordionItem value="pockets" className="border-b border-line">
-          <Summary
-            title={listFormat.format(view.pockets.map((p) => p.name))}
-            note={pocketsLeft < 0 ? `Te has pasado ${formatEuros(-pocketsLeft)}` : `Te quedan ${formatEuros(pocketsLeft)}`}
-            noteTone={pocketsLeft < 0 ? 'alerta' : 'muted'}
-            amount={-view.calc.pocketsCents}
-          />
-          <AccordionContent className="pb-0">
-            {view.pockets.map((p) => <PocketRow key={p.id} pocket={p} />)}
-            {editable && onAddPocketExpense && (
-              <Button variant="link" className="min-h-11 px-0 text-tinta" onClick={onAddPocketExpense}>Apuntar gasto</Button>
-            )}
-          </AccordionContent>
-        </AccordionItem>
-      )}
-
-      {view.funds.map((f) => (
-        <AccordionItem key={f.id} value={`fund-${f.id}`} className="border-b border-line">
-          <Summary title={f.name} note={`Hucha: ${formatEuros(f.balanceCents)}`} amount={-f.allocatedCents} />
-          <AccordionContent className="pb-0">
-            <p className="border-t border-line py-3 text-[15px]">Este mes apartas {formatEuros(f.allocatedCents)}.</p>
-            {editable && f.balanceCents > 0 && onSpendFund && (
-              <Button
-                variant="link"
-                className="min-h-11 px-0 text-tinta"
-                aria-label={`Gastar de la hucha ${f.name}`}
-                onClick={() => onSpendFund(f.id)}
-              >
-                Gastar de la hucha
-              </Button>
-            )}
-          </AccordionContent>
-        </AccordionItem>
-      ))}
-    </Accordion>
+        {view.funds.map((f) => (
+          <AccordionItem key={f.id} value={`fund-${f.id}`} className="border-b border-line">
+            <Summary title={f.name} note={`Hucha: ${formatEuros(f.balanceCents)}`} amount={-f.allocatedCents} />
+            <AccordionContent className="pb-0">
+              <p className="border-t border-line py-3 text-[15px]">Este mes apartas {formatEuros(f.allocatedCents)}.</p>
+              {editable && f.balanceCents > 0 && onSpendFund && (
+                <Button
+                  variant="link"
+                  className="min-h-11 px-0 text-tinta"
+                  aria-label={`Gastar de la hucha ${f.name}`}
+                  onClick={() => onSpendFund(f.id)}
+                >
+                  Gastar de la hucha
+                </Button>
+              )}
+            </AccordionContent>
+          </AccordionItem>
+        ))}
+      </Accordion>
+    </SwipeGroup>
   );
 }

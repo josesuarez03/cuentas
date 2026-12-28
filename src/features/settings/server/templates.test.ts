@@ -4,7 +4,8 @@ import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
-import { confirmIncome, NotFoundError, updateEntryAmount } from '@/features/month/server/entries';
+import { updateEntry } from '@/features/month/server/edit-entries';
+import { confirmIncome, NotFoundError } from '@/features/month/server/entries';
 import { ensureMonth, findMonth, getMonthView, insertRecurringInOpenMonths } from '@/features/month/server/months';
 import { getSettings } from './settings';
 import type { RecurringInput } from '../domain/recurring-schema';
@@ -175,8 +176,10 @@ describe('recurrentes en los meses abiertos', () => {
     const gym = (over: Partial<RecurringInput> = {}) => netflix({ name: 'Gym', amountCents: 3000, startMonth: '2027-02', ...over });
     const nomina = (amountCents: number) =>
       input({ name: 'Nómina', kind: 'income', categoryId: f.categories.ingresos, amountCents, paydayDay: 27 });
-    const editIn = async (ym: string, name: string, amountCents: number) =>
-      updateEntryAmount(db, f.userId, (await named(ym, name))[0].id, amountCents);
+    const editIn = async (ym: string, name: string, amountCents: number) => {
+      const [entry] = await named(ym, name);
+      await updateEntry(db, f.userId, entry.id, { ...entry, amountCents });
+    };
 
     it('llega al preparado si allí no se ha tocado', async () => {
       await open('2027-02', '2027-03');

@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { recomputeView, type MonthViewBase } from '@/features/month/domain/month-view';
 import { entryView } from '@/test/month-view';
 import { CategoryList } from './category-list';
 
-afterEach(cleanup);
+const online = vi.hoisted(() => ({ useOnline: vi.fn(() => true) }));
+vi.mock('@/shared/hooks/use-online', () => online);
+
+beforeAll(() => {
+  window.matchMedia ??= ((media: string) => ({ matches: false, media })) as unknown as typeof window.matchMedia;
+  Element.prototype.scrollTo ??= () => {};
+});
+afterEach(() => { cleanup(); online.useOnline.mockReturnValue(true); });
 
 const phone = { name: 'Móvil', amountCents: 8966, origin: 'purchase', purchaseId: 'p1' } as const;
 const base: MonthViewBase = {
@@ -21,15 +28,24 @@ const base: MonthViewBase = {
   ] }],
 };
 const show = (over: Partial<MonthViewBase> = {}) => {
-  const onAmountChange = vi.fn();
-  render(<CategoryList view={recomputeView({ ...base, ...over })} onAmountChange={onAmountChange} />);
-  return onAmountChange;
+  const on = { onEdit: vi.fn(), onDelete: vi.fn(), onPurchase: vi.fn() };
+  render(<CategoryList view={recomputeView({ ...base, ...over })} {...on} />);
+  return on;
 };
 const header = (name: RegExp) => screen.getByRole('button', { name });
 /** Abre el grupo y devuelve su contenido. */
 const open = async (name: RegExp) => {
   await userEvent.click(header(name));
   return within(screen.getByRole('region', { name }));
+};
+
+type Rows = Awaited<ReturnType<typeof open>>;
+/** Desliza la fila y elige una de sus acciones. */
+const swipeAnd = async (rows: Rows, name: string, action: string) => {
+  const track = rows.getByRole('button', { name: `Editar ${name}` }).parentElement!;
+  track.scrollLeft = 160;
+  fireEvent.scroll(track);
+  await userEvent.click(within(track).getByRole('button', { name: action }));
 };
 
 describe('CategoryList: tarjeta', () => {
@@ -51,7 +67,6 @@ describe('CategoryList: tarjeta', () => {
     const rows = await open(/^Próximo recibo/);
     expect(rows.getByText('Cuota 3 de 3 · Otros')).toBeTruthy();
     expect(rows.getByText('89,66 €')).toBeTruthy();
-    expect(rows.queryByRole('button')).toBeNull();
   });
 
   it('con varias tarjetas, cada próximo recibo lleva su nombre', () => {
@@ -60,15 +75,45 @@ describe('CategoryList: tarjeta', () => {
     expect(header(/^Próximo recibo · Amex/)).toBeTruthy();
   });
 
-  it('se edita el importe de una suscripción, pero no el de una cuota', async () => {
-    const onAmountChange = show();
+  it('una suscripción se edita desde su fila', async () => {
+    const { onEdit, onPurchase } = show();
     const rows = await open(/^Tarjeta BBVA/);
-    expect(rows.getByText('−89,66 €')).toBeTruthy();
-    expect(rows.queryByRole('button', { name: 'Editar importe de Móvil' })).toBeNull();
-    await userEvent.click(rows.getByRole('button', { name: 'Editar importe de Spotify' }));
-    const input = rows.getByRole('textbox', { name: 'Importe de Spotify' });
-    await userEvent.clear(input);
-    await userEvent.type(input, '12,99{Enter}');
-    expect(onAmountChange).toHaveBeenCalledWith('c2', 1299);
+    await userEvent.click(rows.getByRole('button', { name: 'Editar Spotify' }));
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'c2' }));
+    expect(onPurchase).not.toHaveBeenCalled();
+  });
+
+  it.each([[/^Tarjeta BBVA/, 'c1'], [/^Próximo recibo/, 'i3']])('una compra en %s lo manda todo a onPurchase', async (group, id) => {
+    const on = show();
+    const rows = await open(group);
+    await userEvent.click(rows.getByRole('button', { name: 'Editar Móvil' }));
+    for (const action of ['Editar', 'Eliminar']) await swipeAnd(rows, 'Móvil', action);
+    expect(on.onPurchase.mock.calls.map(([e]) => e.id)).toEqual([id, id, id]);
+    expect(on.onEdit).not.toHaveBeenCalled();
+    expect(on.onDelete).not.toHaveBeenCalled();
+  });
+});
+
+describe('CategoryList: gestos', () => {
+  it('deslizar ofrece Editar y Eliminar', async () => {
+    const on = show();
+    const rows = await open(/^Piso/);
+    for (const action of ['Editar', 'Eliminar']) await swipeAnd(rows, 'Alquiler', action);
+    expect(on.onEdit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'e1' }));
+    expect(on.onDelete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'e1' }));
+  });
+
+  it('un préstamo bloqueado no ofrece acciones al deslizar', async () => {
+    show({ categories: [{ ...base.categories[0], entries: [entryView({ id: 'l1', name: 'Préstamo a Juan', kind: 'loan_out', origin: 'loan', locked: true })] }] });
+    const rows = await open(/^Piso/);
+    expect(rows.getAllByRole('button', { hidden: true })).toEqual([rows.getByRole('button', { name: 'Editar Préstamo a Juan' })]);
+  });
+
+  it.each(['mes cerrado', 'sin conexión'])('%s: filas sin interacción', async (why) => {
+    if (why === 'sin conexión') online.useOnline.mockReturnValue(false);
+    show(why === 'mes cerrado' ? { status: 'closed' } : {});
+    for (const group of [/^Piso/, /^Tarjeta BBVA/, /^Próximo recibo/]) {
+      expect((await open(group)).queryAllByRole('button', { hidden: true })).toEqual([]);
+    }
   });
 });

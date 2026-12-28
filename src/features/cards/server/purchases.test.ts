@@ -2,7 +2,8 @@ import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { ClosedMonthError, NotFoundError, updateEntryAmount } from '@/features/month/server/entries';
+import { updateEntry } from '@/features/month/server/edit-entries';
+import { ClosedMonthError, NotFoundError } from '@/features/month/server/entries';
 import { reopenMonth } from '@/features/month/server/lifecycle';
 import { ensureMonth } from '@/features/month/server/months';
 import { createTestDb } from '@/test/db';
@@ -251,7 +252,7 @@ describe('updateInstallmentAmount', () => {
 
   it('el importe de una cuota no se cambia desde la partida, que se quedaría sin su cuota', async () => {
     const [entry] = await db.select().from(s.entries).where(eq(s.entries.cardInstallmentId, ids[0]));
-    await expect(updateEntryAmount(db, f.userId, entry.id, 1)).rejects.toBeInstanceOf(RangeError);
+    await expect(updateEntry(db, f.userId, entry.id, { ...entry, amountCents: 1 })).rejects.toBeInstanceOf(RangeError);
   });
 });
 

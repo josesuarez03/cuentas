@@ -13,7 +13,7 @@ const actions = vi.hoisted(() => ({ subscribePushAction: vi.fn(), unsubscribePus
 vi.mock('@/features/notifications/server/actions', () => actions);
 const hint = vi.hoisted(() => ({ currentPushHint: vi.fn() }));
 vi.mock('@/features/notifications/client/install-hint', async (orig) => ({ ...(await orig<object>()), ...hint }));
-vi.mock('@/features/month/server/actions', () => ({ confirmIncomeAction: vi.fn(), updateEntryAmountAction: vi.fn() }));
+vi.mock('@/features/month/server/actions', () => ({ confirmIncomeAction: vi.fn() }));
 
 const prefs = { emailNotifications: true, pushNotifications: false };
 const KEY = 'BPUB';

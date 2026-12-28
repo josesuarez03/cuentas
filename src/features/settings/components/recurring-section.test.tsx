@@ -10,7 +10,7 @@ vi.mock('@/features/settings/server/templates-actions', () => ({
   createRecurringAction: vi.fn(), updateRecurringAction: vi.fn(), setRecurringActiveAction: vi.fn(),
 }));
 vi.mock('@/features/settings/server/general-actions', () => ({ updatePreferencesAction: vi.fn() }));
-vi.mock('@/features/month/server/actions', () => ({ confirmIncomeAction: vi.fn(), updateEntryAmountAction: vi.fn() }));
+vi.mock('@/features/month/server/actions', () => ({ confirmIncomeAction: vi.fn() }));
 
 beforeAll(() => {
   window.matchMedia ??= ((query: string) => ({

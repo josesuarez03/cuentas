@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Catalog } from '@/features/catalog/server/catalog';
+import { mapEntries, recomputeView, type EntryView } from '@/features/month/domain/month-view';
+import type { MonthResponse } from '@/features/month/hooks/use-month';
+import { confirmIncomeAction, deleteEntryAction, restoreEntryAction, updateEntryAction } from '@/features/month/server/actions';
+import type { DeletedEntry } from '@/features/month/server/edit-entries';
+import { useMonthStore } from '@/features/month/store/month-store';
+import { settingsKey } from '@/features/settings/domain/types';
+import { wealthKey } from '@/features/wealth/domain/types';
+import { entryView } from '@/test/month-view';
+import { MonthScreen } from './month-screen';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+vi.mock('next/navigation', () => ({ useRouter: () => router }));
+vi.mock('@/features/month/server/actions', () => ({
+  addOneOffEntryAction: vi.fn(), confirmIncomeAction: vi.fn(), setSavingsSplitAction: vi.fn(),
+  updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(), restoreEntryAction: vi.fn(),
+}));
+vi.mock('@/features/month/server/loan-actions', () => ({ lendMoneyAction: vi.fn() }));
+vi.mock('@/features/month/server/pocket-actions', () => ({ addPocketExpenseAction: vi.fn(), spendFromFundAction: vi.fn() }));
+vi.mock('@/features/month/server/lifecycle-actions', () => ({ closeMonthAction: vi.fn(), reopenMonthAction: vi.fn() }));
+const router = { replace: vi.fn(), push: vi.fn() };
+
+const YM = '2027-01';
+const catalog: Catalog = {
+  categories: [{ id: 'piso', name: 'Piso', kind: 'expense' }, { id: 'ingresos', name: 'Ingresos', kind: 'income' }],
+  accounts: [{ id: 'bbva', name: 'BBVA', type: 'checking' }],
+};
+const expense = (over: Partial<EntryView> & Pick<EntryView, 'id'>) =>
+  entryView({ amountCents: 3000, categoryId: 'piso', categoryName: 'Piso', accountId: 'bbva', ...over });
+const deleted: DeletedEntry = {
+  yearMonth: YM, kind: 'expense', name: 'Gym', amountCents: 3000, categoryId: 'piso', accountId: 'bbva',
+  status: null, confirmedAt: null, createdAt: '2027-01-02T10:00:00.000Z',
+};
+
+/** Lo que devuelve `/api/months/…`; las acciones simuladas lo cambian como haría el servidor. */
+let server: MonthResponse;
+let qc: QueryClient;
+let fetches: number;
+const removeOnServer = (id: string) => { server = { ...server, view: mapEntries(server.view, (e) => (e.id === id ? null : e)) }; };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.matchMedia = ((media: string) => ({
+    matches: false, media, addEventListener: () => {}, removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+  useMonthStore.setState({ ym: YM, current: YM, syncCurrent: () => {} });
+  server = {
+    catalog, upcoming: null, upcomingLater: null, nextPrepared: false, earlyIncomes: [],
+    view: recomputeView({
+      yearMonth: YM, status: 'open', cards: [], nextStatements: [], pockets: [], funds: [], split: [],
+      categories: [
+        { id: 'piso', name: 'Piso', totalCents: 0, entries: [
+          expense({ id: 'e1', name: 'Gym' }),
+          expense({ id: 'e2', name: 'Spotify', origin: 'recurring', recurringItemId: 'r1' }),
+          expense({ id: 'e3', name: 'Préstamo a Juan', kind: 'loan_out', origin: 'loan', locked: true }),
+        ] },
+        { id: 'ingresos', name: 'Ingresos', totalCents: 0, entries: [
+          entryView({ id: 'n1', name: 'Nómina', kind: 'income', status: 'pending', amountCents: 187000, categoryId: 'ingresos', categoryName: 'Ingresos', accountId: 'bbva' }),
+        ] },
+      ],
+    }),
+  };
+  fetches = 0;
+  vi.stubGlobal('fetch', vi.fn(async () => { fetches += 1; return new Response(JSON.stringify(server)); }));
+  vi.mocked(updateEntryAction).mockResolvedValue({ ok: true });
+  vi.mocked(restoreEntryAction).mockResolvedValue({ ok: true });
+  vi.mocked(deleteEntryAction).mockImplementation(async (id) => {
+    removeOnServer(id);
+    return { ok: true, deleted: id === 'e1' ? deleted : null };
+  });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function show(group: string | null = 'Piso', props: Parameters<typeof MonthScreen>[0] = {}) {
+  qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  render(<QueryClientProvider client={qc}><MonthScreen {...props} /></QueryClientProvider>);
+  if (group) await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${group}`) }));
+}
+const row = (name: string) => screen.queryByRole('button', { name: `Editar ${name}` });
+const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+/** Edita desde la hoja y pulsa Guardar. */
+const saveAmount = async (name: string, amount: string) => {
+  await press(`Editar ${name}`);
+  const input = screen.getByRole('textbox', { name: 'Importe (€)' });
+  await userEvent.clear(input);
+  await userEvent.type(input, amount);
+  await press('Guardar');
+};
+const deleteFromSheet = async (name: string) => { await press(`Editar ${name}`); await press('Eliminar'); };
+type Action = { label: string; onClick: () => void };
+const lastAction = (fn: typeof toast.success | typeof toast.error) =>
+  (vi.mocked(fn).mock.lastCall![1] as unknown as { action: Action }).action;
+const invalidated = (key: readonly unknown[]) => qc.getQueryState(key)!.isInvalidated;
+/** Consultas sin pantalla: se quedan marcadas como invalidadas en vez de volver a pedirse. */
+const seed = (...keys: (readonly unknown[])[]) => keys.forEach((k) => qc.setQueryData(k, {}));
+
+describe('MonthScreen: editar', () => {
+  it('guarda el cambio, se ve al momento y el foco vuelve a la fila', async () => {
+    let answer!: (r: { ok: true }) => void;
+    vi.mocked(updateEntryAction).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await show();
+    seed(wealthKey);
+    await saveAmount('Gym', '35');
+    expect(updateEntryAction).toHaveBeenCalledExactlyOnceWith('e1', { name: 'Gym', amountCents: 3500, categoryId: 'piso', accountId: 'bbva' });
+    await waitFor(() => expect(row('Gym')!.textContent).toContain('−35,00'));
+    await waitFor(() => expect(document.activeElement).toBe(row('Gym')));
+    server = { ...server, view: mapEntries(server.view, (e) => (e.id === 'e1' ? { ...e, amountCents: 3500 } : e)) };
+    answer({ ok: true });
+    await waitFor(() => expect(invalidated(wealthKey)).toBe(true));
+  });
+
+  it('una recurrente invalida todos los meses y Ajustes', async () => {
+    await show();
+    seed(['month', '2027-02'], settingsKey);
+    await saveAmount('Spotify', '12,99');
+    await waitFor(() => expect(invalidated(['month', '2027-02'])).toBe(true));
+    expect(invalidated(settingsKey)).toBe(true);
+  });
+
+  it('si el servidor no la encuentra, lo dice y vuelve a pedir el mes', async () => {
+    vi.mocked(updateEntryAction).mockResolvedValue({ ok: false, error: 'Partida no encontrada' });
+    await show();
+    removeOnServer('e1');
+    await saveAmount('Gym', '35');
+    await waitFor(() => expect(row('Gym')).toBeNull());
+    expect(vi.mocked(toast.error).mock.lastCall![0]).toBe('Partida no encontrada');
+    expect(fetches).toBe(2);
+  });
+
+  it('un préstamo bloqueado se abre desde la lista sin nada que cambiar', async () => {
+    await show();
+    await press('Editar Préstamo a Juan');
+    const sheet = within(screen.getByRole('dialog'));
+    expect(sheet.getByText('Este préstamo no se puede editar aquí.')).toBeTruthy();
+    expect(sheet.queryByRole('textbox')).toBeNull();
+    expect(sheet.getAllByRole('button').map((b) => b.textContent)).toEqual(['Cerrar']);
+  });
+
+  it('un ingreso pendiente se edita sin confirmarlo, y confirmar sigue disponible', async () => {
+    await show('Ingresos');
+    await saveAmount('Nómina', '1900');
+    expect(updateEntryAction).toHaveBeenCalledOnce();
+    expect(confirmIncomeAction).not.toHaveBeenCalled();
+    cleanup();
+    await show(null, { initialYm: YM, confirmEntryId: 'n1' });
+    expect(await screen.findByRole('dialog', { name: 'Confirmar Nómina' })).toBeTruthy();
+  });
+});
+
+describe('MonthScreen: eliminar', () => {
+  it('un puntual desaparece, el foco pasa a la fila siguiente y se puede deshacer', async () => {
+    await show();
+    seed(wealthKey);
+    await deleteFromSheet('Gym');
+    await waitFor(() => expect(row('Gym')).toBeNull());
+    expect(deleteEntryAction).toHaveBeenCalledExactlyOnceWith('e1', 'month');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Gym eliminada.', expect.anything()));
+    await waitFor(() => expect(document.activeElement).toBe(row('Spotify')));
+    expect(invalidated(wealthKey)).toBe(true);
+    expect(lastAction(toast.success).label).toBe('Deshacer');
+    lastAction(toast.success).onClick();
+    await waitFor(() => expect(restoreEntryAction).toHaveBeenCalledExactlyOnceWith(deleted));
+  });
+
+  it('un doble toque en «Deshacer» restaura una sola vez; solo si falla se ofrece «Reintentar», también de un uso', async () => {
+    let answer!: (r: { ok: false; error: string }) => void;
+    vi.mocked(restoreEntryAction).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await show();
+    await deleteFromSheet('Gym');
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    const undo = lastAction(toast.success);
+    undo.onClick();
+    undo.onClick();
+    await waitFor(() => expect(restoreEntryAction).toHaveBeenCalledOnce());
+    undo.onClick();
+    expect(toast.error).not.toHaveBeenCalled();
+
+    answer({ ok: false, error: 'El mes está cerrado' });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(vi.mocked(toast.error).mock.lastCall![0]).toBe('El mes está cerrado');
+    const retry = lastAction(toast.error);
+    expect(retry.label).toBe('Reintentar');
+    retry.onClick();
+    retry.onClick();
+    undo.onClick();
+    await waitFor(() => expect(restoreEntryAction).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(qc.isMutating()).toBe(0));
+    expect(restoreEntryAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('deshacer tras pasar a otro mes refresca el mes de la partida', async () => {
+    await show();
+    await deleteFromSheet('Gym');
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await press('Mes anterior');
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(invalidated(['month', YM])).toBe(false);
+    lastAction(toast.success).onClick();
+    await waitFor(() => expect(invalidated(['month', YM])).toBe(true));
+  });
+
+  it('una recurrente pregunta; «También los siguientes» invalida todos los meses, Ajustes y Patrimonio', async () => {
+    await show();
+    seed(['month', '2027-02'], settingsKey, wealthKey);
+    await deleteFromSheet('Spotify');
+    expect(deleteEntryAction).not.toHaveBeenCalled();
+    const dialog = within(await screen.findByRole('dialog', { name: '¿Eliminar Spotify?' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'También los siguientes' }));
+    await waitFor(() => expect(row('Spotify')).toBeNull());
+    expect(deleteEntryAction).toHaveBeenCalledExactlyOnceWith('e2', 'following');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('Spotify eliminada.', undefined));
+    for (const key of [['month', '2027-02'], settingsKey, wealthKey]) expect(invalidated(key)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(row('Préstamo a Juan')));
+  });
+
+  it('cancelar no elimina y devuelve el foco a la fila', async () => {
+    await show();
+    await deleteFromSheet('Spotify');
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(document.activeElement).toBe(row('Spotify')));
+    expect(deleteEntryAction).not.toHaveBeenCalled();
+  });
+
+  it('si no queda ninguna fila detrás, el foco va al título del mes', async () => {
+    await show('Ingresos');
+    await deleteFromSheet('Nómina');
+    await waitFor(() => expect(row('Nómina')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
+  });
+});
