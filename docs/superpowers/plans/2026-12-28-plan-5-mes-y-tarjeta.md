@@ -235,7 +235,7 @@ convertPurchaseToEntry(db, userId, purchaseId, patch: EntryPatch, now?): Promise
 ```
 `actions.ts` expone una acción por función (sufijo `Action`), salvo `materializeInstallments`. El fixture añade `accounts.tarjeta` («Tarjeta BBVA», `chargeDay: 5`, pagada por `principal`); corrige las pruebas que cuenten cuentas.
 
-- [ ] **Step 1: Pruebas de dominio que fallan**
+- [x] **Step 1: Pruebas de dominio que fallan**
 ```ts
 expect(chargeOnFor('2026-12-28', 5)).toBe('2027-01-05');
 expect(chargeOnFor('2027-01-04', 5)).toBe('2027-01-05');
@@ -248,7 +248,7 @@ expect(describeCharge('2027-02-05')).toBe('Se cobra el 5 feb · cuenta en Febrer
 expect(subscriptionPaysOn('2027-01', 5, '2026-12-28')).toBe('2027-01-05');
 expect(subscriptionPaysOn('2027-01', 5, '2027-01-10')).toBe('2027-02-05');
 ```
-- [ ] **Step 2: Pruebas de servidor que fallan** (`now = 2027-01-10T12:00:00Z`, enero abierto)
+- [x] **Step 2: Pruebas de servidor que fallan** (`now = 2027-01-10T12:00:00Z`, enero abierto)
   - Zapatillas de 6000 en 3 cuotas el 10/01: enero sin partida; al generar febrero, marzo y abril aparece la cuota 1, 2 y 3 de 2000, y en mayo ninguna.
   - Cena de 5000 el 30/12 en 1 cuota: partida en enero.
   - Pago completo del 02/12 con diciembre cerrado → `ClosedMonthError('Diciembre 2026 está cerrado. Cambia la fecha o reabre el mes.')`. La misma en 3 cuotas: la 1 queda `assumedPaid` y la 2 está en enero.
@@ -259,13 +259,13 @@ expect(subscriptionPaysOn('2027-01', 5, '2027-01-10')).toBe('2027-02-05');
   - `deletePurchase`: sin cuotas en meses cerrados borra todo (`keptPaid: false`); con ellas las conserva, borra las demás y pone `cancelledAt` (`keptPaid: true`).
   - Conversiones: puntual → compra borra la partida original; compra → puntual solo si es pago completo sin cobrar, y crea la partida en el mes actual; si no, `RangeError`.
   - Suscripción mensual con tarjeta: su partida lleva `paysOn`; al cambiar la cuenta se recalcula o queda `null`.
-- [ ] **Step 3:** `pnpm test src/features/cards` → FAIL.
-- [ ] **Step 4: Implementa.**
+- [x] **Step 3:** `pnpm test src/features/cards` → FAIL.
+- [x] **Step 4: Implementa.**
   - Mes de una cuota = `chargeOn.slice(0, 7)`. Partida: `kind: 'expense'`, nombre y categoría de la compra, `installmentNumber`, `cardInstallmentId`.
   - Al crear: si el mes de la cuota está cerrado, o no existe y es anterior al actual → `assumedPaid`; si está abierto → partida; si es futuro → nada, y `ensureMonth` llama a `materializeInstallments` dentro de su transacción.
   - `ensureMonth` e `insertRecurringInOpenMonths` rellenan `paysOn` si la cuenta es tarjeta.
   - `addOneOffEntry` rechaza cuentas `credit_card` con `RangeError`: esos gastos entran por `createPurchase`.
-- [ ] **Step 5:** `pnpm test` → PASS. Commit `feat: compras con tarjeta y sus cuotas`.
+- [x] **Step 5:** `pnpm test` → PASS. Commit `feat: compras con tarjeta y sus cuotas`.
 
 ---
 
