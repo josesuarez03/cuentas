@@ -57,7 +57,7 @@ describe('RecurringSection', () => {
 
   it('explica desde cuándo valen los cambios', () => {
     ui();
-    expect(screen.getByText('Las altas y los cambios valen ya para este mes; las bajas, desde el mes que viene.')).toBeTruthy();
+    expect(screen.getByText('Las altas y los cambios de importe valen ya para este mes; las bajas, desde el mes que viene.')).toBeTruthy();
   });
 
   it('busca por nombre sin distinguir acentos ni mayúsculas', async () => {

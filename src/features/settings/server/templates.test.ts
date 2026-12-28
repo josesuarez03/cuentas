@@ -212,6 +212,13 @@ describe('recurrentes en los meses abiertos', () => {
       await updateRecurring(db, f.userId, f.items.nomina, nomina(190000), '2027-02');
       expect(await amounts('Nómina')).toEqual([187000, 187000]);
     });
+    it('una segunda corrección llega al preparado aunque la nómina actual esté confirmada', async () => {
+      await open('2027-02', '2027-03');
+      await confirmIncome(db, f.userId, (await named('2027-02', 'Nómina'))[0].id);
+      await updateRecurring(db, f.userId, f.items.nomina, nomina(19000), '2027-02');
+      await updateRecurring(db, f.userId, f.items.nomina, nomina(190000), '2027-02');
+      expect(await amounts('Nómina')).toEqual([187000, 190000]);
+    });
     it('sin partida en el mes actual compara con la plantilla anterior', async () => {
       await open('2027-02', '2027-03');
       const bimonthly = gym({ frequency: 'bimonthly', startMonth: '2027-03' });

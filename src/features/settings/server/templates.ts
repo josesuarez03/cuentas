@@ -87,8 +87,10 @@ export async function updateRecurring(
       .where(and(inArray(s.entries.monthId, months.map((m) => m.id)), eq(s.entries.recurringItemId, id)));
     const currentId = months.find((m) => m.yearMonth === ym)?.id;
     const previous = rows.find((r) => r.monthId === currentId)?.amountCents ?? before.amountCents;
-    // En el mes preparado, un importe distinto del que tenía el actual se editó allí: se respeta.
-    const targets = rows.filter((r) => r.monthId === currentId || r.amountCents === previous);
+    // En el mes preparado, un importe distinto del que tenían el actual y la plantilla se editó allí: se respeta.
+    const targets = rows.filter(
+      (r) => r.monthId === currentId || r.amountCents === previous || r.amountCents === before.amountCents,
+    );
     if (targets.length > 0) {
       await tx.update(s.entries).set({ amountCents: input.amountCents })
         .where(and(inArray(s.entries.id, targets.map((r) => r.id)), notConfirmed));

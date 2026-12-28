@@ -104,7 +104,7 @@ export function RecurringSection({ settings }: { settings: SettingsView }) {
     <SettingsSection
       id="ajustes-recurrentes"
       title="Recurrentes"
-      description="Las altas y los cambios valen ya para este mes; las bajas, desde el mes que viene."
+      description="Las altas y los cambios de importe valen ya para este mes; las bajas, desde el mes que viene."
       action={<Button variant="outline" className="min-h-11 text-[15px]" onClick={() => setEditing('new')}>Añadir partida</Button>}
     >
       <EditContext.Provider value={setEditing}>
