@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderToString } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
+import { AuthScreen } from './auth-screen';
+
+const actions = vi.hoisted(() => ({ loginAction: vi.fn(), requestCodeAction: vi.fn(), completeCodeAction: vi.fn() }));
+vi.mock('@/features/auth/server/actions', () => actions);
+vi.mock('@/features/auth/auth-client', () => ({ authClient: { getSession: vi.fn(), signIn: { social: vi.fn() } } }));
+
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+const EMAIL = 'ana@e2e.kuadrix.test';
+const replace = vi.fn();
+const define = (key: string, value: unknown) => Object.defineProperty(navigator, key, { configurable: true, get: () => value });
+const setStandalone = (matches: boolean) => vi.stubGlobal('matchMedia', () => ({ matches }));
+const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+
+beforeEach(() => {
+  localStorage.clear();
+  define('onLine', true);
+  setStandalone(false);
+  vi.stubGlobal('location', { ...window.location, replace });
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+  for (const key of ['onLine', 'userAgent']) delete (navigator as unknown as Record<string, unknown>)[key];
+});
+
+const show = (props: { googleError?: boolean } = {}) => render(<AuthScreen next="/mes/2026-10?confirmar=e1" {...props} />);
+const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
+const press = (name: string | RegExp) => userEvent.click(button(name));
+const heading = (name: string) => screen.findByRole('heading', { name });
+
+describe('Entrar', () => {
+  it('tiene email, contraseña, Google, crear cuenta y contraseña olvidada', () => {
+    show();
+    expect(screen.getByRole('heading', { name: 'Entrar' })).toBeTruthy();
+    expect(input('Email').autocomplete).toBe('username');
+    expect(input('Contraseña').autocomplete).toBe('current-password');
+    expect(input('Contraseña').form).toBe(input('Email').form);
+    for (const name of ['Entrar', 'He olvidado mi contraseña', 'Entrar con Google', 'Crear cuenta']) expect(button(name)).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('la app instalada en iPhone no ofrece Google; Safari, sí', () => {
+    define('userAgent', IPHONE);
+    show();
+    expect(button('Entrar con Google')).toBeTruthy();
+    expect(screen.getByText('o')).toBeTruthy();
+    cleanup();
+    setStandalone(true);
+    show();
+    expect(screen.queryByRole('button', { name: 'Entrar con Google' })).toBeNull();
+    expect(screen.queryByText('o')).toBeNull();
+    expect(button('Crear cuenta')).toBeTruthy();
+  });
+
+  it('entra y va al destino pendiente, sin dejar repetir', async () => {
+    actions.loginAction.mockResolvedValue({ ok: true });
+    show();
+    await userEvent.type(input('Email'), EMAIL);
+    await userEvent.type(input('Contraseña'), 'una-clave-larga');
+    await press('Entrar');
+    expect(actions.loginAction).toHaveBeenCalledWith({ email: EMAIL, password: 'una-clave-larga' });
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/mes/2026-10?confirmar=e1'));
+    expect(button('Entrando…').disabled).toBe(true);
+  });
+
+  it('el error se anuncia y conserva lo escrito', async () => {
+    actions.loginAction.mockResolvedValue({ ok: false, error: 'El email o la contraseña no son correctos.' });
+    show();
+    await userEvent.type(input('Email'), EMAIL);
+    await userEvent.type(input('Contraseña'), 'otra-clave');
+    await press('Entrar');
+    expect((await screen.findByRole('alert')).textContent).toBe('El email o la contraseña no son correctos.');
+    expect(input('Email').value).toBe(EMAIL);
+    expect(button('He olvidado mi contraseña')).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('si se corta la red avisa y se puede repetir', async () => {
+    actions.loginAction.mockRejectedValue(new TypeError('Load failed'));
+    show();
+    await userEvent.type(input('Email'), EMAIL);
+    await userEvent.type(input('Contraseña'), 'una-clave-larga');
+    await press('Entrar');
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Revisa la conexión/);
+    expect(button('Entrar').disabled).toBe(false);
+    expect(input('Contraseña').value).toBe('una-clave-larga');
+  });
+
+  it('«Ver» enseña la contraseña y cambia a «Ocultar»', async () => {
+    show();
+    expect(input('Contraseña').type).toBe('password');
+    await press(/^Ver/);
+    expect(input('Contraseña').type).toBe('text');
+    await press(/^Ocultar/);
+    expect(input('Contraseña').type).toBe('password');
+  });
+
+  it('sin conexión, desactivados', () => {
+    define('onLine', false);
+    show();
+    expect(button('Entrar').disabled).toBe(true);
+    expect(button('Entrar con Google').disabled).toBe(true);
+  });
+
+  it('el error de Google sale solo aquí', async () => {
+    show({ googleError: true });
+    expect(screen.getByRole('alert').textContent).toBe('Este email no tiene acceso. Entra con la cuenta de Google autorizada.');
+    await press('Crear cuenta');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Crear cuenta', () => {
+  async function open() {
+    show();
+    await press('Crear cuenta');
+    expect(document.activeElement).toBe(await heading('Crear cuenta'));
+  }
+
+  it('envía el nombre completo, guarda el paso y pide el código', async () => {
+    const expiresAt = inMinutes(10);
+    actions.requestCodeAction.mockResolvedValue({ ok: true, expiresAt });
+    actions.completeCodeAction.mockResolvedValue({ ok: true });
+    await open();
+    await userEvent.type(input('Nombre'), ' Ana ');
+    await userEvent.type(input('Apellido'), 'Pérez');
+    await userEvent.type(input('Email'), EMAIL);
+    await press('Continuar');
+    expect(document.activeElement).toBe(await heading('Revisa tu correo'));
+    expect(screen.getByText('an…@e2e.kuadrix.test')).toBeTruthy();
+    expect(actions.requestCodeAction).toHaveBeenCalledWith({ mode: 'signup', email: EMAIL });
+    expect(readPendingCode()).toEqual({ mode: 'signup', email: EMAIL, name: 'Ana Pérez', expiresAt });
+
+    await userEvent.type(input('Código'), '481902');
+    await userEvent.type(input('Contraseña nueva'), 'una-clave-larga');
+    expect(JSON.stringify(localStorage)).not.toMatch(/481902|una-clave-larga/);
+    await press('Confirmar');
+    expect(actions.completeCodeAction).toHaveBeenCalledWith(expect.objectContaining({ name: 'Ana Pérez', email: EMAIL }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/mes/2026-10?confirmar=e1'));
+  });
+
+  it.each(['Nombre', 'Apellido', 'Email'])('exige %s', async (missing) => {
+    await open();
+    const values: Record<string, string> = { Nombre: 'Ana', Apellido: 'Pérez', Email: EMAIL };
+    for (const [label, value] of Object.entries(values)) if (label !== missing) await userEvent.type(input(label), value);
+    expect(input(missing).required).toBe(true);
+    await press('Continuar');
+    expect(actions.requestCodeAction).not.toHaveBeenCalled();
+  });
+
+  it('un nombre en blanco no vale', async () => {
+    await open();
+    await userEvent.type(input('Nombre'), '  ');
+    await userEvent.type(input('Apellido'), 'Pérez');
+    await userEvent.type(input('Email'), EMAIL);
+    await press('Continuar');
+    expect(screen.getByRole('alert').textContent).toBe('Escribe tu nombre y apellido.');
+    expect(actions.requestCodeAction).not.toHaveBeenCalled();
+  });
+
+  it('sin conexión no se puede continuar', async () => {
+    define('onLine', false);
+    await open();
+    expect(button('Continuar').disabled).toBe(true);
+  });
+
+  it('«Ya tengo cuenta» vuelve a Entrar', async () => {
+    await open();
+    await press('Ya tengo cuenta');
+    expect(document.activeElement).toBe(await heading('Entrar'));
+  });
+});
+
+describe('He olvidado mi contraseña', () => {
+  it('conserva el email y, si no hay cuenta, ofrece crearla con él', async () => {
+    actions.requestCodeAction.mockResolvedValue({ ok: false, error: 'Todavía no hay ninguna cuenta con este email.', reason: 'no_account' });
+    show();
+    await userEvent.type(input('Email'), EMAIL);
+    await press('He olvidado mi contraseña');
+    expect(input('Email').value).toBe(EMAIL);
+    expect(screen.queryByRole('button', { name: 'Crear cuenta' })).toBeNull();
+    await press('Continuar');
+    expect((await screen.findByRole('alert')).textContent).toBe('Todavía no hay ninguna cuenta con este email.');
+    await press('Crear cuenta');
+    expect(document.activeElement).toBe(await heading('Crear cuenta'));
+    expect(input('Email').value).toBe(EMAIL);
+    expect(input('Nombre').value).toBe('');
+  });
+});
+
+describe('código pendiente', () => {
+  const pending = (over: Partial<PendingCode> = {}): PendingCode => ({
+    mode: 'signup', email: EMAIL, name: 'Ana Pérez García', expiresAt: inMinutes(8), ...over,
+  });
+
+  it('al volver a la app sigue en el paso, y «Cambiar email» vuelve atrás y lo borra', async () => {
+    savePendingCode(pending());
+    show();
+    expect(await heading('Revisa tu correo')).toBeTruthy();
+    expect(screen.getByText('an…@e2e.kuadrix.test')).toBeTruthy();
+    await press('Cambiar email');
+    expect(document.activeElement).toBe(await heading('Crear cuenta'));
+    expect(input('Nombre').value).toBe('Ana');
+    expect(input('Apellido').value).toBe('Pérez García');
+    expect(input('Email').value).toBe(EMAIL);
+    expect(readPendingCode()).toBeNull();
+  });
+
+  it('caducado, abre Entrar', () => {
+    savePendingCode(pending({ expiresAt: inMinutes(-1) }));
+    show();
+    expect(screen.getByRole('heading', { name: 'Entrar' })).toBeTruthy();
+  });
+
+  it('el servidor pinta siempre Entrar, y el formulario nunca iría en la URL', () => {
+    savePendingCode(pending());
+    const html = document.createElement('div');
+    html.innerHTML = renderToString(<AuthScreen next="/inicio" />);
+    expect(html.querySelector('h2')?.textContent).toBe('Entrar');
+    expect(html.querySelector('form')?.method).toBe('post');
+  });
+});
+
+it('Intro dos veces seguidas entra una vez', async () => {
+  actions.loginAction.mockReturnValue(new Promise(() => {}));
+  show();
+  await userEvent.type(input('Email'), EMAIL);
+  await userEvent.type(input('Contraseña'), 'x');
+  const form = input('Email').form!;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(actions.loginAction).toHaveBeenCalledTimes(1);
+});

@@ -7,12 +7,13 @@ import { sendEmail } from '@/features/notifications/server/email';
 import { isAllowedEmail } from '../allowlist';
 import { auth } from '../auth';
 import { codeEmail } from '../domain/code-email';
+import { CODE_TTL_MS } from '../domain/code-rules';
 import {
-  type AuthFailure, CODE_ERROR, completeCodeSchema, isValidCode, isValidName, isValidPassword, loginSchema, NAME_ERROR, PASSWORD_ERROR,
-  requestCodeSchema,
-} from '../domain/credentials';
+  type AuthFailure, CODE_ERROR, isValidCode, isValidName, isValidPassword, NAME_ERROR, PASSWORD_ERROR,
+} from '../domain/credential-rules';
+import { completeCodeSchema, loginSchema, requestCodeSchema } from '../domain/credentials';
 import { getClient } from './client-context';
-import { checkCode, CODE_TTL_MS, discardCode, issueCode } from './codes';
+import { checkCode, discardCode, issueCode } from './codes';
 import { rememberDevice } from './devices';
 import { claimLoginAttempt, clearFailures } from './failures';
 import type { Client } from './hash';

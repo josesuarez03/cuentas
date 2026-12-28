@@ -2,7 +2,8 @@ const SECOND = 1000;
 const HOUR = 3600 * SECOND;
 const DAY = 24 * HOUR;
 
-const RESEND_MS = 60 * SECOND;
+export const RESEND_MS = 60 * SECOND;
+export const CODE_TTL_MS = 10 * 60 * SECOND;
 const MAX_DEVICE_HOUR = 5;
 const MAX_IP_HOUR = 10;
 const MAX_UNKNOWN_DAY = 10;

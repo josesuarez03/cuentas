@@ -1,0 +1,98 @@
+'use client';
+
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { clearPendingCode, type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
+import { currentPlatform, isInstalledIos } from '@/features/auth/client/platform';
+import { Button } from '@/shared/components/ui/button';
+import { CodeStep } from './code-step';
+import { EmailStep } from './email-step';
+import { FormError } from './field';
+import { LoginButton } from './login-button';
+import { LoginForm } from './login-form';
+
+type Step =
+  | { screen: 'login' | 'signup' | 'reset'; email?: string; name?: string }
+  | { screen: 'code'; pending: PendingCode };
+
+const TITLES: Record<Step['screen'], string> = {
+  login: 'Entrar',
+  signup: 'Crear cuenta',
+  reset: 'He olvidado mi contraseña',
+  code: 'Revisa tu correo',
+};
+
+const noSubscribe = () => () => {};
+
+/** En la app instalada en iPhone o iPad, Google abre otra web y al cerrarla se pierde la sesión: no se ofrece. */
+function GoogleOption({ next }: { next: string }) {
+  const installedIos = useSyncExternalStore(noSubscribe, () => isInstalledIos(currentPlatform()), () => false);
+  if (installedIos) return null;
+  // El servidor no sabe dónde se abre: hasta que carga la página, en iOS instalada lo oculta el CSS.
+  return (
+    <div className="flex flex-col gap-4 supports-[-webkit-touch-callout:none]:[@media(display-mode:standalone)]:hidden">
+      <div className="flex items-center gap-3 text-[13px] text-ink-muted">
+        <span className="h-px flex-1 bg-line" /><span>o</span><span className="h-px flex-1 bg-line" />
+      </div>
+      <LoginButton callbackURL={next} />
+    </div>
+  );
+}
+
+/** `next` llega ya validado con `safeNext`. */
+export function AuthScreen({ next, googleError = false }: { next: string; googleError?: boolean }) {
+  const [step, setStep] = useState<Step>({ screen: 'login' });
+  const title = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(step.screen);
+
+  // Después de montar: el servidor no conoce lo guardado en el dispositivo.
+  useLayoutEffect(() => {
+    const pending = readPendingCode();
+    if (pending) setStep({ screen: 'code', pending });
+  }, []);
+
+  useEffect(() => {
+    if (shown.current === step.screen) return;
+    shown.current = step.screen;
+    title.current?.focus();
+  }, [step.screen]);
+
+  // Carga completa: no queda nada pintado sin sesión.
+  const enter = () => window.location.replace(next);
+  const signup = (email?: string) => setStep({ screen: 'signup', email });
+
+  return (
+    <section className="flex flex-col gap-4">
+      <h2 ref={title} tabIndex={-1} className="text-xl font-semibold text-ink outline-none">{TITLES[step.screen]}</h2>
+      {step.screen === 'login' && (
+        <>
+          {googleError && <FormError>Este email no tiene acceso. Entra con la cuenta de Google autorizada.</FormError>}
+          <LoginForm email={step.email} onDone={enter} onForgot={(email) => setStep({ screen: 'reset', email })} />
+          <GoogleOption next={next} />
+          <Button variant="link" onClick={() => signup()}>Crear cuenta</Button>
+        </>
+      )}
+      {(step.screen === 'signup' || step.screen === 'reset') && (
+        <EmailStep
+          key={step.screen}
+          mode={step.screen}
+          email={step.email}
+          name={step.name}
+          onSent={(pending) => { savePendingCode(pending); setStep({ screen: 'code', pending }); }}
+          onSignup={signup}
+          onBack={() => setStep({ screen: 'login' })}
+        />
+      )}
+      {step.screen === 'code' && (
+        <CodeStep
+          pending={step.pending}
+          onDone={enter}
+          onChangeEmail={() => {
+            clearPendingCode();
+            const { mode, email, name } = step.pending;
+            setStep({ screen: mode, email, name });
+          }}
+        />
+      )}
+    </section>
+  );
+}

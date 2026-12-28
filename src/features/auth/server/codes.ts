@@ -2,14 +2,12 @@ import { randomInt, timingSafeEqual } from 'node:crypto';
 import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { canSendCode, normalizeEmail } from '../domain/code-rules';
+import { canSendCode, CODE_TTL_MS, normalizeEmail } from '../domain/code-rules';
 import { isKnownDevice } from './devices';
 import { type Client, keyed } from './hash';
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
+const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-export const CODE_TTL_MS = 10 * MINUTE;
 const MAX_ATTEMPTS = 3;
 const KEEP_MS = 2 * DAY;
 

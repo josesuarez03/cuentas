@@ -88,3 +88,11 @@ it('si getSession falla (sin red), se queda en /login sin romper', async () => {
   expect(replace).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeTruthy();
 });
+
+it('si Google no se puede abrir (sin red), avisa y se puede repetir', async () => {
+  auth.signIn.social.mockRejectedValue(new TypeError('Failed to fetch'));
+  render(<LoginButton callbackURL="/inicio" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Entrar con Google' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Revisa la conexión/);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Entrar con Google' }).disabled).toBe(false);
+});

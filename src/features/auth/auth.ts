@@ -4,7 +4,7 @@ import { nextCookies } from 'better-auth/next-js';
 import { db } from '@/db';
 import * as schema from '@/db/schema';
 import { guardNewUser } from './auth-guard';
-import { PASSWORD_MAX, PASSWORD_MIN } from './domain/credentials';
+import { PASSWORD_MAX, PASSWORD_MIN } from './domain/credential-rules';
 
 export const auth = betterAuth({
   database: drizzleAdapter(db, {
