@@ -1,8 +1,8 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, or } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { NotFoundError } from '@/features/month/server/entries';
-import { findMonth } from '@/features/month/server/months';
+import { FUND_NOTE, insertRecurringInOpenMonths, openMonthsFrom } from '@/features/month/server/months';
 import { currentYearMonth, type YearMonth } from '@/lib/year-month';
 import type { RecurringInput } from '../domain/recurring-schema';
 
@@ -41,15 +41,30 @@ function normalize(input: RecurringInput) {
   };
 }
 
-async function openMonthOrNull(db: Db, userId: string, ym: YearMonth) {
-  const month = await findMonth(db, userId, ym);
-  return month && month.status === 'open' ? month : null;
+/** El mes actual ya tiene su aportación; solo se rehace la de los meses preparados. */
+async function reallocateFund(db: Db, userId: string, fundId: string, amountCents: number, ym: YearMonth) {
+  const prepared = (await openMonthsFrom(db, userId, ym)).filter((m) => m.yearMonth > ym);
+  if (prepared.length === 0) return;
+  await db.delete(s.fundMovements).where(and(
+    eq(s.fundMovements.fundId, fundId),
+    inArray(s.fundMovements.monthId, prepared.map((m) => m.id)),
+    eq(s.fundMovements.note, FUND_NOTE),
+    gt(s.fundMovements.amountCents, 0),
+  ));
+  if (amountCents > 0) {
+    await db.insert(s.fundMovements).values(prepared.map((m) => ({ fundId, monthId: m.id, amountCents, note: FUND_NOTE })));
+  }
 }
 
-export async function createRecurring(db: Db, userId: string, input: RecurringInput): Promise<string> {
+export async function createRecurring(
+  db: Db, userId: string, input: RecurringInput, ym: YearMonth = currentYearMonth(),
+): Promise<string> {
   await assertRefs(db, userId, input.kind, input.categoryId, input.accountId);
-  const [row] = await db.insert(s.recurringItems).values({ userId, ...normalize(input) }).returning({ id: s.recurringItems.id });
-  return row.id;
+  return db.transaction(async (tx) => {
+    const [row] = await tx.insert(s.recurringItems).values({ userId, ...normalize(input) }).returning({ id: s.recurringItems.id });
+    await insertRecurringInOpenMonths(tx, userId, row.id, ym);
+    return row.id;
+  });
 }
 
 export async function updateRecurring(
@@ -61,31 +76,46 @@ export async function updateRecurring(
       .where(and(eq(s.recurringItems.id, id), eq(s.recurringItems.userId, userId)))
       .returning({ id: s.recurringItems.id });
     if (!row) throw new NotFoundError('Partida no encontrada');
-    const month = await openMonthOrNull(tx, userId, ym);
-    if (month) {
+    const months = await openMonthsFrom(tx, userId, ym);
+    if (months.length > 0) {
       await tx.update(s.entries).set({ amountCents: input.amountCents })
-        .where(and(eq(s.entries.monthId, month.id), eq(s.entries.recurringItemId, id)));
+        .where(and(inArray(s.entries.monthId, months.map((m) => m.id)), eq(s.entries.recurringItemId, id)));
     }
   });
 }
 
-export async function setRecurringActive(db: Db, userId: string, id: string, active: boolean): Promise<void> {
-  const [row] = await db.update(s.recurringItems).set({ active })
-    .where(and(eq(s.recurringItems.id, id), eq(s.recurringItems.userId, userId)))
-    .returning({ id: s.recurringItems.id });
-  if (!row) throw new NotFoundError('Partida no encontrada');
+export async function setRecurringActive(
+  db: Db, userId: string, id: string, active: boolean, ym: YearMonth = currentYearMonth(),
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.update(s.recurringItems).set({ active })
+      .where(and(eq(s.recurringItems.id, id), eq(s.recurringItems.userId, userId)))
+      .returning({ id: s.recurringItems.id });
+    if (!row) throw new NotFoundError('Partida no encontrada');
+    if (active) return insertRecurringInOpenMonths(tx, userId, id, ym);
+    // La baja vale desde el mes que viene: si ya está preparado, se quita de él lo que no esté confirmado.
+    const prepared = (await openMonthsFrom(tx, userId, ym)).filter((m) => m.yearMonth > ym);
+    if (prepared.length > 0) {
+      await tx.delete(s.entries).where(and(
+        eq(s.entries.recurringItemId, id),
+        inArray(s.entries.monthId, prepared.map((m) => m.id)),
+        or(isNull(s.entries.status), ne(s.entries.status, 'confirmed')),
+      ));
+    }
+  });
 }
 
 export async function createPocket(
   db: Db, userId: string, input: PocketInput, ym: YearMonth = currentYearMonth(),
 ): Promise<string> {
   await assertAccount(db, userId, input.accountId);
-  const [row] = await db.insert(s.pockets).values({ userId, ...input }).returning({ id: s.pockets.id });
-  const month = await openMonthOrNull(db, userId, ym);
-  if (month) {
-    await db.insert(s.monthPockets).values({ monthId: month.id, pocketId: row.id, limitCents: input.monthlyLimitCents });
-  }
-  return row.id;
+  return db.transaction(async (tx) => {
+    const [row] = await tx.insert(s.pockets).values({ userId, ...input }).returning({ id: s.pockets.id });
+    for (const month of await openMonthsFrom(tx, userId, ym)) {
+      await tx.insert(s.monthPockets).values({ monthId: month.id, pocketId: row.id, limitCents: input.monthlyLimitCents });
+    }
+    return row.id;
+  });
 }
 
 export async function updatePocket(
@@ -97,24 +127,33 @@ export async function updatePocket(
       .where(and(eq(s.pockets.id, id), eq(s.pockets.userId, userId)))
       .returning({ id: s.pockets.id });
     if (!row) throw new NotFoundError('Bolsa no encontrada');
-    const month = await openMonthOrNull(tx, userId, ym);
-    if (month) {
+    for (const month of await openMonthsFrom(tx, userId, ym)) {
       await tx.insert(s.monthPockets).values({ monthId: month.id, pocketId: id, limitCents: input.monthlyLimitCents })
         .onConflictDoUpdate({ target: [s.monthPockets.monthId, s.monthPockets.pocketId], set: { limitCents: input.monthlyLimitCents } });
     }
   });
 }
 
-export async function createFund(db: Db, userId: string, input: FundInput): Promise<string> {
+export async function createFund(
+  db: Db, userId: string, input: FundInput, ym: YearMonth = currentYearMonth(),
+): Promise<string> {
   await assertAccount(db, userId, input.accountId);
-  const [row] = await db.insert(s.funds).values({ userId, ...input }).returning({ id: s.funds.id });
-  return row.id;
+  return db.transaction(async (tx) => {
+    const [row] = await tx.insert(s.funds).values({ userId, ...input }).returning({ id: s.funds.id });
+    await reallocateFund(tx, userId, row.id, input.monthlyAllocationCents, ym);
+    return row.id;
+  });
 }
 
-export async function updateFund(db: Db, userId: string, id: string, input: FundInput): Promise<void> {
+export async function updateFund(
+  db: Db, userId: string, id: string, input: FundInput, ym: YearMonth = currentYearMonth(),
+): Promise<void> {
   await assertAccount(db, userId, input.accountId);
-  const [row] = await db.update(s.funds).set(input)
-    .where(and(eq(s.funds.id, id), eq(s.funds.userId, userId)))
-    .returning({ id: s.funds.id });
-  if (!row) throw new NotFoundError('Hucha no encontrada');
+  await db.transaction(async (tx) => {
+    const [row] = await tx.update(s.funds).set(input)
+      .where(and(eq(s.funds.id, id), eq(s.funds.userId, userId)))
+      .returning({ id: s.funds.id });
+    if (!row) throw new NotFoundError('Hucha no encontrada');
+    await reallocateFund(tx, userId, id, input.monthlyAllocationCents, ym);
+  });
 }

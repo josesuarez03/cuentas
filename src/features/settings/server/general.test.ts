@@ -66,6 +66,14 @@ describe('setDefaultSplit', () => {
     expect(Object.fromEntries(accounts.map((a) => [a.name, a.defaultSavingsPercent]))).toEqual({ 'BBVA ahorro': 30, 'BBVA principal': 0, Trade: 70 });
     expect((await getMonthView(db, f.userId, '2026-10'))!.split.map((x) => x.percent)).toEqual([70, 30]);
   });
+  it('cambia el reparto del mes actual y del preparado, no el de un diciembre reabierto', async () => {
+    for (const ym of ['2026-12', '2027-02', '2027-03']) await ensureMonth(db, f.userId, ym);
+    await setDefaultSplit(db, f.userId, [{ accountId: f.accounts.trade, percent: 60 }, { accountId: f.accounts.ahorro, percent: 40 }], '2027-02');
+    const percents = async (ym: string) => (await getMonthView(db, f.userId, ym))!.split.map((x) => x.percent);
+    expect(await percents('2027-02')).toEqual([60, 40]);
+    expect(await percents('2027-03')).toEqual([60, 40]);
+    expect(await percents('2026-12')).toEqual([80, 20]);
+  });
   it('exige que sume 100 y rechaza tarjetas', async () => {
     await expect(setDefaultSplit(db, f.userId, [{ accountId: f.accounts.trade, percent: 90 }])).rejects.toThrow('El reparto debe sumar 100 %');
     const card = await createAccount(db, f.userId, { name: 'Tarjeta', bank: 'BBVA', type: 'credit_card', balanceCents: null });

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNotNull, lt, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { generateEntries } from '@/features/month/domain/generation';
@@ -24,6 +24,24 @@ export async function lastAmounts(db: Db, userId: string, ym: YearMonth): Promis
     .where(and(eq(s.months.userId, userId), lt(s.months.yearMonth, ym), isNotNull(s.entries.recurringItemId)))
     .orderBy(s.entries.recurringItemId, desc(s.months.yearMonth));
   return new Map(rows.map((r) => [r.itemId as string, r.amountCents]));
+}
+
+/** Meses a los que llegan los cambios de Ajustes: el actual y el preparado. Un mes pasado reabierto queda fuera. */
+export async function openMonthsFrom(db: Db, userId: string, current: YearMonth) {
+  return db.select().from(s.months)
+    .where(and(eq(s.months.userId, userId), eq(s.months.status, 'open'), gte(s.months.yearMonth, current)))
+    .orderBy(asc(s.months.yearMonth));
+}
+
+/** Añade la recurrente a los meses abiertos en los que toque y no esté. */
+export async function insertRecurringInOpenMonths(db: Db, userId: string, itemId: string, current: YearMonth): Promise<void> {
+  const [item] = await db.select().from(s.recurringItems)
+    .where(and(eq(s.recurringItems.id, itemId), eq(s.recurringItems.userId, userId))).limit(1);
+  if (!item) return;
+  for (const month of await openMonthsFrom(db, userId, current)) {
+    const [entry] = generateEntries([item], await lastAmounts(db, userId, month.yearMonth), month.yearMonth);
+    if (entry) await db.insert(s.entries).values({ ...entry, monthId: month.id }).onConflictDoNothing();
+  }
 }
 
 async function copySplit(db: Db, userId: string, monthId: string, prevMonthId: string | undefined) {
@@ -55,6 +73,8 @@ async function copyPockets(db: Db, userId: string, monthId: string, prevMonthId:
   })));
 }
 
+export const FUND_NOTE = 'Asignación mensual';
+
 async function allocateFunds(db: Db, userId: string, monthId: string) {
   const userFunds = await db.select().from(s.funds)
     .where(and(eq(s.funds.userId, userId), gt(s.funds.monthlyAllocationCents, 0)));
@@ -63,7 +83,7 @@ async function allocateFunds(db: Db, userId: string, monthId: string) {
     fundId: f.id,
     monthId,
     amountCents: f.monthlyAllocationCents,
-    note: 'Asignación mensual',
+    note: FUND_NOTE,
   })));
 }
 

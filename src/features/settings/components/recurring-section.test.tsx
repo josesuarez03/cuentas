@@ -55,6 +55,11 @@ describe('RecurringSection', () => {
     expect(names()).toEqual(['Ágata', 'agua', 'Luz', 'Nómina']);
   });
 
+  it('explica desde cuándo valen los cambios', () => {
+    ui();
+    expect(screen.getByText('Las altas y los cambios valen ya para este mes; las bajas, desde el mes que viene.')).toBeTruthy();
+  });
+
   it('busca por nombre sin distinguir acentos ni mayúsculas', async () => {
     ui();
     const search = screen.getByRole('searchbox', { name: 'Buscar partida' });

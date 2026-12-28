@@ -1,11 +1,11 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
-import { NotFoundError } from '@/features/month/server/entries';
-import { ensureMonth, getMonthView } from '@/features/month/server/months';
+import { confirmIncome, NotFoundError } from '@/features/month/server/entries';
+import { ensureMonth, findMonth, getMonthView, insertRecurringInOpenMonths } from '@/features/month/server/months';
 import { getSettings } from './settings';
 import type { RecurringInput } from '../domain/recurring-schema';
 import {
@@ -90,5 +90,138 @@ describe('bolsas y huchas', () => {
     const other = await createFixture(db, 'u2');
     await expect(updatePocket(db, f.userId, other.pocketId, { name: 'X', accountId: f.accounts.principal, monthlyLimitCents: 1 })).rejects.toThrow(NotFoundError);
     await expect(updateFund(db, f.userId, other.fundId, { name: 'X', accountId: f.accounts.principal, monthlyAllocationCents: 1 })).rejects.toThrow(NotFoundError);
+  });
+});
+
+const open = async (...yms: string[]) => { for (const ym of yms) await ensureMonth(db, f.userId, ym); };
+const named = async (ym: string, name: string) => (await entriesOf(ym)).filter((e) => e.name === name);
+const reopenedDecember = async () => {
+  await open('2026-12');
+  await db.update(s.months).set({ reopenedAt: new Date() })
+    .where(and(eq(s.months.userId, f.userId), eq(s.months.yearMonth, '2026-12')));
+};
+
+describe('recurrentes en los meses abiertos', () => {
+  const netflix = (over: Partial<RecurringInput> = {}) => input({ name: 'Netflix', amountCents: 1299, startMonth: '2027-01', ...over });
+
+  it('una nueva entra en el mes actual y en el preparado', async () => {
+    await open('2027-01', '2027-02');
+    await createRecurring(db, f.userId, netflix(), '2027-01');
+    for (const ym of ['2027-01', '2027-02']) {
+      expect((await named(ym, 'Netflix')).map((e) => e.amountCents)).toEqual([1299]);
+    }
+  });
+  it('solo entra donde toca', async () => {
+    await open('2027-01', '2027-02');
+    await createRecurring(db, f.userId, netflix({ name: 'Anual', frequency: 'annual', anchorMonth: 3 }), '2027-01');
+    await createRecurring(db, f.userId, netflix({ startMonth: '2027-02' }), '2027-01');
+    expect(await named('2027-01', 'Anual')).toHaveLength(0);
+    expect(await named('2027-02', 'Anual')).toHaveLength(0);
+    expect(await named('2027-01', 'Netflix')).toHaveLength(0);
+    expect(await named('2027-02', 'Netflix')).toHaveLength(1);
+  });
+  it('un diciembre reabierto y los meses cerrados no la reciben', async () => {
+    await reopenedDecember();
+    await open('2027-01', '2027-02');
+    await db.update(s.months).set({ status: 'closed' })
+      .where(and(eq(s.months.userId, f.userId), eq(s.months.yearMonth, '2027-02')));
+    await createRecurring(db, f.userId, netflix({ startMonth: '2026-10' }), '2027-01');
+    expect(await named('2026-12', 'Netflix')).toHaveLength(0);
+    expect(await named('2027-01', 'Netflix')).toHaveLength(1);
+    expect(await named('2027-02', 'Netflix')).toHaveLength(0);
+  });
+  it('desactivar conserva la partida del mes; reactivar no la duplica y repone la eliminada', async () => {
+    await open('2027-01');
+    const id = await createRecurring(db, f.userId, netflix(), '2027-01');
+    await setRecurringActive(db, f.userId, id, false, '2027-01');
+    expect(await named('2027-01', 'Netflix')).toHaveLength(1);
+    await setRecurringActive(db, f.userId, id, true, '2027-01');
+    expect(await named('2027-01', 'Netflix')).toHaveLength(1);
+    await db.delete(s.entries).where(eq(s.entries.recurringItemId, id));
+    await setRecurringActive(db, f.userId, id, true, '2027-01');
+    expect(await named('2027-01', 'Netflix')).toHaveLength(1);
+  });
+  it('desactivar la quita del preparado si no está confirmada; reactivar la devuelve', async () => {
+    await reopenedDecember();
+    await open('2027-02', '2027-03');
+    await setRecurringActive(db, f.userId, f.items.nomina, false, '2027-02');
+    expect(await named('2026-12', 'Nómina')).toHaveLength(1);
+    expect(await named('2027-02', 'Nómina')).toHaveLength(1);
+    expect(await named('2027-03', 'Nómina')).toHaveLength(0);
+    await setRecurringActive(db, f.userId, f.items.nomina, true, '2027-02');
+    expect(await named('2027-03', 'Nómina')).toHaveLength(1);
+  });
+  it('desactivar quita del preparado los gastos y conserva un ingreso ya confirmado', async () => {
+    await open('2027-02', '2027-03');
+    const gym = await createRecurring(db, f.userId, netflix({ name: 'Gym' }), '2027-02');
+    await confirmIncome(db, f.userId, (await named('2027-03', 'Nómina'))[0].id);
+    await setRecurringActive(db, f.userId, gym, false, '2027-02');
+    await setRecurringActive(db, f.userId, f.items.nomina, false, '2027-02');
+    expect(await named('2027-03', 'Gym')).toHaveLength(0);
+    expect(await named('2027-02', 'Gym')).toHaveLength(1);
+    expect(await named('2027-03', 'Nómina')).toHaveLength(1);
+  });
+  it('cambiar el importe llega al mes actual y al preparado, no a un diciembre reabierto', async () => {
+    await reopenedDecember();
+    await open('2027-02', '2027-03');
+    await updateRecurring(db, f.userId, f.items.nomina, input({ name: 'Nómina', kind: 'income', categoryId: f.categories.ingresos, amountCents: 179000, paydayDay: 27 }), '2027-02');
+    expect((await named('2027-02', 'Nómina'))[0].amountCents).toBe(179000);
+    expect((await named('2027-03', 'Nómina'))[0].amountCents).toBe(179000);
+    expect((await named('2026-12', 'Nómina'))[0].amountCents).toBe(187000);
+  });
+  it('insertar dos veces deja una sola partida y no toca partidas ajenas', async () => {
+    await open('2027-01');
+    const [row] = await db.insert(s.recurringItems).values({
+      userId: f.userId, name: 'Netflix', kind: 'expense', categoryId: f.categories.piso, accountId: f.accounts.principal,
+      amountCents: 1299, frequency: 'monthly', startMonth: '2027-01',
+    }).returning();
+    await insertRecurringInOpenMonths(db, f.userId, row.id, '2027-01');
+    await insertRecurringInOpenMonths(db, f.userId, row.id, '2027-01');
+    expect(await named('2027-01', 'Netflix')).toHaveLength(1);
+    await createFixture(db, 'u2');
+    await ensureMonth(db, 'u2', '2027-01');
+    await insertRecurringInOpenMonths(db, 'u2', row.id, '2027-01');
+    expect(await db.select().from(s.entries).where(eq(s.entries.recurringItemId, row.id))).toHaveLength(1);
+  });
+});
+
+describe('bolsas y huchas en los meses abiertos', () => {
+  const pocketsOf = async (ym: string) =>
+    (await getMonthView(db, f.userId, ym))!.pockets.map((p) => [p.name, p.limitCents]);
+  const allocationsOf = async (ym: string, fundId: string) => {
+    const month = (await findMonth(db, f.userId, ym))!;
+    return db.select({ amountCents: s.fundMovements.amountCents, note: s.fundMovements.note }).from(s.fundMovements)
+      .where(and(eq(s.fundMovements.monthId, month.id), eq(s.fundMovements.fundId, fundId)));
+  };
+
+  it('crear una bolsa y cambiar su límite vale en el actual y en el preparado, no en un diciembre reabierto', async () => {
+    await reopenedDecember();
+    await open('2027-02', '2027-03');
+    const id = await createPocket(db, f.userId, { name: 'Viajes', accountId: f.accounts.principal, monthlyLimitCents: 20000 }, '2027-02');
+    for (const ym of ['2027-02', '2027-03']) expect(await pocketsOf(ym)).toEqual([['Ocio', 15000], ['Viajes', 20000]]);
+    await updatePocket(db, f.userId, id, { name: 'Viajes', accountId: f.accounts.principal, monthlyLimitCents: 25000 }, '2027-02');
+    for (const ym of ['2027-02', '2027-03']) expect(await pocketsOf(ym)).toEqual([['Ocio', 15000], ['Viajes', 25000]]);
+    expect(await pocketsOf('2026-12')).toEqual([['Ocio', 15000]]);
+  });
+  it('una hucha nueva aporta una sola vez al mes preparado y nada al actual', async () => {
+    await reopenedDecember();
+    await open('2027-02', '2027-03');
+    const id = await createFund(db, f.userId, { name: 'Coche', accountId: f.accounts.ahorro, monthlyAllocationCents: 3000 }, '2027-02');
+    expect(await allocationsOf('2027-03', id)).toEqual([{ amountCents: 3000, note: 'Asignación mensual' }]);
+    expect(await allocationsOf('2027-02', id)).toEqual([]);
+    expect(await allocationsOf('2026-12', id)).toEqual([]);
+  });
+  it('cambiar la aportación la sustituye en el preparado, y a 0 la quita', async () => {
+    await reopenedDecember();
+    await open('2027-02', '2027-03');
+    const change = (monthlyAllocationCents: number) => updateFund(
+      db, f.userId, f.fundId, { name: 'Regalos', accountId: f.accounts.ahorro, monthlyAllocationCents }, '2027-02');
+    await change(7000);
+    expect(await allocationsOf('2027-03', f.fundId)).toEqual([{ amountCents: 7000, note: 'Asignación mensual' }]);
+    expect((await allocationsOf('2027-02', f.fundId)).map((m) => m.amountCents)).toEqual([5000]);
+    expect((await allocationsOf('2026-12', f.fundId)).map((m) => m.amountCents)).toEqual([5000]);
+    await change(0);
+    expect(await allocationsOf('2027-03', f.fundId)).toEqual([]);
+    expect((await allocationsOf('2027-02', f.fundId)).map((m) => m.amountCents)).toEqual([5000]);
   });
 });

@@ -4,7 +4,7 @@ import type { Db } from '@/db/types';
 import { currentYearMonth, type YearMonth } from '@/lib/year-month';
 import type { AccountType } from '@/features/wealth/domain/types';
 import { NotFoundError, setSavingsSplit } from '@/features/month/server/entries';
-import { findMonth } from '@/features/month/server/months';
+import { openMonthsFrom } from '@/features/month/server/months';
 import { SAVINGS_TARGET } from '../domain/types';
 
 export async function createAccount(
@@ -90,7 +90,8 @@ export async function setDefaultSplit(
       await tx.update(s.bankAccounts).set({ defaultSavingsPercent: p.percent })
         .where(and(eq(s.bankAccounts.id, p.accountId), eq(s.bankAccounts.userId, userId)));
     }
-    const month = await findMonth(tx, userId, ym);
-    if (month && month.status === 'open') await setSavingsSplit(tx, userId, ym, parts);
+    for (const month of await openMonthsFrom(tx, userId, ym)) {
+      await setSavingsSplit(tx, userId, month.yearMonth, parts);
+    }
   });
 }
