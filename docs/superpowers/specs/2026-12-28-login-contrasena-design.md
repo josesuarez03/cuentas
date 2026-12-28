@@ -38,18 +38,18 @@ Entrar                     Crear cuenta               Revisa tu correo
 Email                      Nombre                     Hemos enviado un código a
 Contraseña      [Ver]      Apellido                   jo…@gmail.com
 [Entrar]                   Email                      Código [ _ _ _ _ _ _ ]
-He olvidado mi contraseña  Contraseña      [Ver]      [Confirmar]
-── o ──                    [Continuar]                Reenviar código (en 60 s)
-[Entrar con Google]        Ya tengo cuenta            Cambiar email
-Crear cuenta
+He olvidado mi contraseña  [Continuar]                Contraseña nueva   [Ver]
+── o ──                    Ya tengo cuenta            [Confirmar]
+[Entrar con Google]                                   Reenviar código (en 60 s)
+Crear cuenta                                          Cambiar email
 ```
 
 - **Entrar** es la primera pantalla. La contraseña es la vía principal y Google queda debajo. (P)
 - **App instalada en iPhone o iPad:** no se muestra el botón de Google. En Safari, Android y ordenador, sí. (P)
-- **He olvidado mi contraseña:** email → código y contraseña nueva → dentro.
+- **He olvidado mi contraseña:** email → la misma pantalla de código y contraseña nueva → dentro. Si el email está en la lista pero aún no tiene cuenta: «Todavía no hay ninguna cuenta con este email.» y un botón «Crear cuenta» que conserva el email. No descubre nada que la lista no descubra ya. (P)
 - Tras entrar se respeta el destino pendiente (`next`), por ejemplo el enlace de confirmar la nómina.
 - Los campos permiten que el iPhone guarde y rellene la contraseña, y que proponga el código recibido. El código abre el teclado numérico y se puede pegar.
-- Si se cierra la app a mitad del registro, no se ha creado nada y se empieza de nuevo. (P)
+- **Ir a mirar el correo no hace perder el paso.** El iPhone puede recargar la app al volver, así que el paso, el email y el nombre se guardan en el dispositivo durante los 10 minutos del código. La contraseña no se guarda nunca: por eso se escribe junto al código y no antes. (P)
 
 ### Ajustes › Acceso (P)
 Muestra el email y las formas de entrar que tiene la cuenta (contraseña, Google). Un botón, «Poner contraseña» o «Cambiar contraseña», envía el código al email de la cuenta. Es el camino más corto para quien ya está dentro con Google.
@@ -67,8 +67,12 @@ Muestra el email y las formas de entrar que tiene la cuenta (contraseña, Google
 ### 4.2 Contraseña y código (P)
 - Contraseña: de 10 a 128 caracteres, sin exigir símbolos. Se guarda cifrada con el método de Better Auth.
 - Código: 6 cifras, caduca a los 10 minutos, un solo uso y 3 intentos. Pedir otro anula el anterior. Se guarda cifrado, nunca en claro ni en los registros del servidor.
-- Se puede reenviar a los 60 segundos, con un máximo de 5 códigos por hora y email.
-- Entrar: 5 fallos en 15 minutos por email bloquean la contraseña durante 15 minutos; Google y «He olvidado mi contraseña» siguen funcionando. Estos límites se guardan en la base de datos, porque en Vercel la memoria no se comparte.
+- **Cada código va ligado al dispositivo que lo pidió** (identificador aleatorio en una cookie que la página no puede leer). Que otra persona pida un código con tu email no anula ni gasta el tuyo.
+- Envíos: reenvío a los 60 segundos; 5 códigos por hora y dispositivo, 10 por hora y dirección IP, y 10 al día por email entre todos los dispositivos no conocidos.
+- Fallos al entrar: 5 en 15 minutos por email bloquean la contraseña 15 minutos **en los dispositivos no conocidos**. Un dispositivo conocido lleva su propia cuenta de fallos.
+- Dispositivo conocido: aquel en el que ya se ha entrado con éxito en esa cuenta. Tiene además su propio cupo de códigos (5 por hora), así nadie que solo sepa tu email puede dejarte fuera de tu móvil.
+- Los límites se guardan en la base de datos, porque en Vercel la memoria no se comparte.
+- **Riesgo aceptado:** un ataque continuo podría impedir durante un día entrar con contraseña desde un dispositivo nuevo; queda Google desde el navegador. Con 30 intentos de código al día como máximo, acertar uno tras un año entero de ataque ronda el 1 %, con avisos constantes en el correo.
 - Cambiar la contraseña cierra las demás sesiones de la cuenta.
 
 ### 4.3 Sesión (D)
@@ -93,13 +97,13 @@ Asunto: «Tu código de Kuadrix: 481902». Texto breve con el código, su caduci
 ## 5. Restricciones
 
 - Las de `CLAUDE.md`: textos en español, 390 px, objetivos ≥ 44 px, foco visible, contraste ≥ 4.5:1 y colores solo de los tokens. El service worker nunca guarda `/api/auth`.
-- Sin dependencias nuevas: Better Auth ya incluye contraseña y códigos por correo.
+- Sin dependencias nuevas: Better Auth ya incluye contraseña y códigos por correo; lo que no cubra (códigos por dispositivo y límites por email) se hace con código propio.
 - Se construye en la rama `login-contrasena`, desde `main`, y puede publicarse antes que el plan 5. Si ambos añaden migraciones, el segundo en llegar regenera la suya.
 
 ## 6. Comprobación
 
-- **Integración:** registro nuevo; registro con cuenta de Google previa (mismos datos, sin duplicado); nada cambia sin código; email fuera de la lista en cada paso; código caducado, agotado, reutilizado y sustituido; límites de envío y de fallos; cambio de contraseña que cierra otras sesiones; renovación a 60 días.
-- **E2E a 390 px:** crear cuenta con código, salir, entrar con contraseña y llegar al destino pendiente; olvidar la contraseña.
+- **Integración:** registro nuevo; registro con cuenta de Google previa (mismos datos, sin duplicado); nada cambia sin código; email fuera de la lista en cada paso; código caducado, agotado, reutilizado y sustituido; límites de envío y de fallos; pedir o fallar códigos desde otro dispositivo no afecta al propio; un dispositivo conocido entra aunque otro haya agotado los intentos; cambio de contraseña que cierra otras sesiones; renovación a 60 días.
+- **E2E a 390 px:** crear cuenta con código, salir, entrar con contraseña y llegar al destino pendiente; olvidar la contraseña; recargar en el paso del código y continuar.
 - **Jose, en su iPhone con la app instalada:** crear contraseña, cerrar la app, abrirla y seguir dentro. También confirma que el correo llega a los dos emails.
 
 ## 7. Queda para quien lo construya
