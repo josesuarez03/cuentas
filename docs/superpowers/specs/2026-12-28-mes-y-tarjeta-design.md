@@ -1,6 +1,6 @@
 # Mes del 28 al 27 y tarjeta desglosada — Diseño
 
-Fecha: 2026-12-28 · Estado: pendiente de aprobación de Jose
+Fecha: 2026-12-28 · Estado: aprobado por Jose el 2026-12-28
 
 Amplía `2026-10-30-finanzas-personales-design.md` y manda sobre él donde se contradigan (5.1, 5.3, 5.6 y sección 7).
 **(D)** = decidido por Jose. **(P)** = propuesta aceptada o decisión nuestra, revisable.
@@ -44,7 +44,7 @@ Jose dio por buena la 1 y pidió que lo recurrente y las cuotas se separen con u
 
 - El mes `M` va del día 28 del mes natural anterior al 27 de `M`. Enero de 2027 = 28/12/2026 – 27/01/2027.
 - Afecta a todo lo que pregunta «¿qué mes es hoy?» o «¿cuándo empieza `M`?»: Mes, Inicio, cierre automático, cron, histórico de Patrimonio, Ajustes. Las claves `YYYY-MM` guardadas no cambian.
-- El 28 es fijo en el código para todos los usuarios, no un ajuste. (P)
+- El 28 es fijo en el código para los dos usuarios, no un ajuste. (D)
 - Bajo el título del mes se lee el rango: «28 dic – 27 ene». (P)
 - Las recurrentes siguen sin día: «anual en marzo» significa el mes `Marzo` de la app. (P)
 
