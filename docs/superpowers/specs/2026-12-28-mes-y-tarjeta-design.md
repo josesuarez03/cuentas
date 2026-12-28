@@ -55,12 +55,14 @@ Jose dio por buena la 1 y pidió que lo recurrente y las cuotas se separen con u
   - El mes actual sigue siendo el que se abre por defecto y permanece abierto hasta el 28.
   - Con el mes siguiente preparado, la flecha › permite verlo.
   - Si entonces se cambia el importe de una recurrente en el mes actual, también cambia en el preparado, salvo que allí ya se haya editado.
+  - En Patrimonio, los gastos de un mes preparado cuentan desde su día 28, no desde que se preparó. La nómina cuenta desde que se confirma.
 
 ### 4.2 Paso de los datos actuales
 - Al desplegar se abre enero de 2027 y diciembre se cierra. Diciembre se puede reabrir para corregirlo.
 - **Nóminas:** las de día ≥ 28 se guardaron con la regla antigua. Un script único las mueve al mes siguiente, de la más reciente a la más antigua: la cobrada a finales de diciembre pasa a enero, ya confirmada. Así no se confirma ni suma dos veces. (P)
   - Si el destino tiene la misma nómina pendiente, la sustituye. Si ambas están confirmadas, no toca nada y lo informa.
   - El primer mes registrado queda sin nómina.
+  - En los ingresos no mensuales de día ≥ 28 también adelanta un mes la plantilla (mes de inicio y mes del cobro anual), para que la fecha real de cobro no cambie.
   - Tiene modo de prueba que solo muestra los cambios, y repetirlo no mueve nada otra vez. Lo ejecuta Jose en producción, con copia de seguridad previa.
 - Los gastos ya registrados no se mueven.
 
@@ -86,7 +88,8 @@ Se cambian nombre, importe, categoría y cuenta.
 - **Importe de una recurrente:** como ahora, vale para este mes y lo heredan los siguientes. En cuotas de una recurrente, solo ese mes.
 - **Nombre, categoría o cuenta de una recurrente:** cambian este mes y la plantilla. (P)
 - **Ingreso pendiente:** se edita sin confirmarlo.
-- **Préstamos:** solo se edita el importe, que actualiza también el préstamo.
+- **Préstamos:** solo se edita el importe de la salida, y mientras no esté cobrado; actualiza también el préstamo. La devolución no se edita (no hay devoluciones parciales). Hace falta enlazar partida y préstamo: los antiguos que no se puedan emparejar sin duda quedan sin edición ni eliminación. (P)
+- **Cambiar la cuenta de un gasto puntual a una tarjeta** lo convierte en compra: pide la fecha y avisa si pasa a otro mes. Al revés, solo un pago completo aún no cobrado puede volver a ser gasto puntual, en el mes actual. Una compra cambia de tarjeta solo antes del primer cobro. (P)
 
 ### 5.3 Eliminar
 - **Puntual:** se elimina al momento y aparece «Deshacer» unos segundos, que lo restaura con los mismos datos.
@@ -132,25 +135,26 @@ Tarjeta BBVA            se cobra el 5 ene    −139,66 €
   Móvil          Cuota 2 de 3 · Otros         −89,66 €
   Cena           Pago completo · 30 dic       −50,00 €
 
-Próximo recibo          5 feb · no resta aún   20,00 €
+Próximo recibo          5 feb · no resta aún  109,66 €
+  Móvil          Cuota 3 de 3                  89,66 €
   Zapatillas     Cuota 1 de 3 · 10 ene         20,00 €
 ```
 
 - Un grupo por tarjeta, con todas las partidas de gasto cuya cuenta sea esa tarjeta, incluidas las suscripciones. Llevan su categoría como nota y **no** aparecen en el grupo de su categoría. (P)
-- «Próximo recibo» sale solo en el mes actual: cuotas de compras que caen en el mes siguiente. No entra en Gastos ni en el disponible. Sus filas también se deslizan.
+- «Próximo recibo» sale solo en el mes actual: todas las cuotas y pagos completos que caen en el mes siguiente, también los de compras antiguas. No incluye suscripciones. No entra en Gastos ni en el disponible. Sus filas también se deslizan.
 - Una suscripción con tarjeta cuenta en el mes en que aparece, sin corte del 5, porque no tiene día. (P)
-- Inicio no cambia de estructura: el recibo del mes va dentro de Gastos.
+- Inicio no cambia de estructura: el recibo del mes va dentro de Gastos, y «En [mes], además» muestra el próximo recibo en una línea por tarjeta.
 
 ### 6.4 En Patrimonio
 - Comprar aumenta la deuda de la tarjeta por la suma de sus cuotas en la fecha de compra.
 - El día de cobro, el recibo baja de la cuenta que paga y reduce la deuda en lo mismo: el total no cambia ese día.
-- Una suscripción con tarjeta suma deuda al crearse la partida y se paga en el cobro de ese mes.
+- Una suscripción con tarjeta suma deuda al crearse la partida y se paga en el cobro de ese mes. Si se da de alta con ese cobro ya pasado, la deuda se paga en el siguiente, aunque la partida siga contando en su mes.
 - Sigue la regla actual: solo cuentan los movimientos posteriores al último saldo guardado. Una compra fechada antes de ese saldo se considera incluida en él.
 - Si la tarjeta no tiene cuenta que la pague, solo se mueve la deuda.
 - Las partidas de tarjeta anteriores a este cambio conservan su cálculo.
 
 ### 6.5 La «Tarjeta · Cuota 2 de 3» actual
-Se conserva tal cual. Al editar una recurrente a cuotas aparece «Desglosar en compras»: se escriben nombre, categoría e importe de cada cuota, que deben sumar la cuota actual; lo que falte queda como «Sin desglosar». Las compras creadas mantienen el número de cuota y el total, sustituyen a la partida en los meses abiertos y desactivan la recurrente. Las cuotas pasadas se dan por pagadas. (P)
+Se conserva tal cual. Al editar una recurrente a cuotas aparece «Desglosar en compras»: se elige la tarjeta y se escriben nombre, categoría e importe de cada cuota, que deben sumar la cuota actual; lo que falte queda como «Sin desglosar». Las compras creadas mantienen el número de cuota y el total, sustituyen a la partida en los meses abiertos y desactivan la recurrente. Las cuotas pasadas se dan por pagadas y la deuda pendiente se considera ya incluida en el saldo de la tarjeta: no se suma otra vez. (P)
 
 ## 7. Ajustes › Recurrentes
 
