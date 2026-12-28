@@ -316,18 +316,18 @@ flowsOfPurchase(p: { accountId: string; payerAccountId: string | null; purchaseD
   installments: { chargeOn: IsoDate; amountCents: number; assumedPaid: boolean }[] }): Flow[]
 ```
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - Compra de 6000 el 10/01 en 3 cuotas, con saldos del 09/01: el 11/01 la tarjeta baja 6000 y principal no cambia; el 05/02 principal baja 2000 y la tarjeta sube 2000, con el mismo total que el 04/02.
   - Compra fechada antes del último saldo de la tarjeta: no suma deuda; su cobro posterior sí mueve ambas cuentas.
   - Compra registrada el mismo día, después de guardar saldo: sí cuenta.
   - `debtIncluded`: sin flujo de deuda, con flujos de cobro. `assumedPaid`: ni deuda ni cobro. Sin cuenta pagadora: solo se mueve la tarjeta.
   - Suscripción con `paysOn`: deuda al crearla y pago ese día. Partida de tarjeta antigua (`paysOn` y `cardInstallmentId` nulos): mismo resultado que hoy.
   - Marzo preparado el 26/02: su alquiler no cuenta hasta el 28/02; su nómina, desde que se confirma.
-- [ ] **Step 2:** `pnpm test src/features/wealth` → FAIL.
-- [ ] **Step 3:** Implementa.
+- [x] **Step 2:** `pnpm test src/features/wealth` → FAIL.
+- [x] **Step 3:** Implementa.
   - Gasto y préstamo: `at = max(createdAt, startOfMonth(yearMonth))`. Partidas con `cardInstallmentId`: sin flujos, salen de la compra.
   - Deuda de la compra: `at = createdAt` si `todayIso(createdAt) === purchaseDate`; si no, `startOfDay(purchaseDate)`. Cobros: `startOfDay(chargeOn)`.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: Patrimonio cuenta la deuda y el recibo de la tarjeta`.
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: Patrimonio cuenta la deuda y el recibo de la tarjeta`.
 
 ---
 
