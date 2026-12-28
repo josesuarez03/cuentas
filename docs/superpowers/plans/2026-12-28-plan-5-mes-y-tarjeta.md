@@ -61,6 +61,7 @@
 - `year-month.ts`: `CYCLE_START_DAY = 28`; `yearMonthOf(d: IsoDate): YearMonth`; `monthRange(ym): { start: IsoDate; end: IsoDate }`; `formatMonthRange(ym): string`. `currentYearMonth` y `startOfMonth` conservan la firma.
 - `iso-date.ts`: `startOfDay(d: IsoDate, timeZone = 'Europe/Madrid'): Date`; `formatShortIso(d: IsoDate): string` («5 feb»).
 
+- [ ] **Step 0:** En `CLAUDE.md`, pon esta spec y este plan como «en curso» y sustituye «No empieces un plan 5 ni añadas funciones fuera del plan 4» por «No añadas funciones fuera del plan 5». Commit `docs: plan 5 en curso`.
 - [ ] **Step 1: Pruebas que fallan**
 
 ```ts
@@ -468,9 +469,9 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 - [ ] **Step 1: Pruebas que fallan** (nómina de día 28 en `2026-11` y `2026-12`, ambas confirmadas; `current = '2027-01'`)
   - `apply: false` devuelve 12→01 y 11→12 y no cambia nada.
   - `apply: true`: la de diciembre queda en enero, `confirmed` y con su `confirmedAt`; la de noviembre, en diciembre; noviembre queda sin nómina. Funciona aunque diciembre esté cerrado y tanto si enero no existe como si ya tiene la nómina pendiente (la sustituye).
-  - Enero ya confirmada → `problem: 'Enero 2027 ya tiene esta nómina confirmada.'` y nada cambia en esa partida.
+  - Enero ya confirmada → `problem: 'Enero 2027 ya tiene esta nómina confirmada.'` y nada cambia.
   - Falta un mes intermedio → `problem` y nada cambia.
-  - Segunda ejecución con `apply` → `[]` (usa `userSettings.payrollMovedAt`). Si hubo algún `problem`, no se marca, y las partidas ya movidas tampoco se mueven otra vez: aplica todo o nada por usuario.
+  - Segunda ejecución con `apply` → `[]` (usa `userSettings.payrollMovedAt`). Es todo o nada por usuario: con algún `problem` no se mueve ni se marca nada.
   - Ingreso anual de día 28 con `anchorMonth: 12` → `1`; bimestral con `startMonth: '2026-12'` → `'2027-01'`. Mensuales y días ≤ 27: plantilla sin cambios.
 - [ ] **Step 2:** `pnpm test scripts` → FAIL.
 - [ ] **Step 3:** Implementa en una transacción por usuario, del mes más reciente al más antiguo. El CLI recorre los usuarios, solo muestra los cambios por defecto y aplica con `--apply`; imprime meses e importes, nunca emails.
@@ -492,7 +493,7 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
   - En Ajustes, «Cuotas» muestra Zapatillas y «Recurrentes» no.
   - A 1280 px: tocar la fila abre la hoja y «Eliminar» se alcanza con el teclado.
 - [ ] **Step 3:** De uno en uno: `pnpm tsc --noEmit`, `pnpm tsc -p src/sw/tsconfig.json --noEmit`, `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm e2e:db`, `pnpm e2e:build`, `pnpm e2e` → todo en verde.
-- [ ] **Step 4:** `CLAUDE.md`: spec y plan en curso; sustituye «No empieces un plan 5…» por el alcance de este plan; añade «El mes va del 28 al 27» y `pnpm move-payroll`. Backlog: anota los bloques siguientes (nómina y patrimonio, monedas, login, asistente). Spec original: enlaza a la nueva en 5.1, 5.3, 5.6 y 7.
+- [ ] **Step 4:** `CLAUDE.md`: añade «El mes va del 28 al 27» y `pnpm move-payroll`. Backlog: anota los bloques siguientes (nómina y patrimonio, monedas, login, asistente). Spec original: enlaza a la nueva en 5.1, 5.3, 5.6 y 7.
 - [ ] **Step 5:** Commit `test: E2E de gestos y tarjeta; docs al día`.
 - [ ] **Step 6: Pasos que hace Jose** (pídeselos y espera; no fusiones sin su visto bueno):
   1. Crear en Neon una rama de copia de la base de producción.
