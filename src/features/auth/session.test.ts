@@ -10,11 +10,16 @@ const h = vi.hoisted(() => {
   process.env.GOOGLE_CLIENT_SECRET = 'secreto';
   const jar = new Map<string, string>();
   const setCookie = vi.fn<(name: string, value: string, options: { maxAge?: number }) => void>();
+  const serialize = () => [...jar].map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('; ');
+  /** La cabecera tal como llegó, cuando una acción ya ha cambiado las cookies. */
+  const sent: { cookie?: string } = {};
   const nextHeaders = () => ({
-    headers: async () => new Headers({ cookie: [...jar].map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('; ') }),
-    cookies: async () => ({ get: (name: string) => (jar.has(name) ? { value: jar.get(name)! } : undefined), set: setCookie }),
+    headers: async () => new Headers({ cookie: sent.cookie ?? serialize() }),
+    cookies: async () => ({
+      get: (name: string) => (jar.has(name) ? { value: jar.get(name)! } : undefined), set: setCookie, toString: serialize,
+    }),
   });
-  return { jar, setCookie, nextHeaders };
+  return { jar, sent, serialize, setCookie, nextHeaders };
 });
 vi.mock('server-only', () => ({}));
 vi.mock('@/db', async () => ({ db: await (await import('@/test/db')).createTestDb() }));
@@ -42,6 +47,7 @@ beforeEach(async () => {
   vi.stubEnv('ALLOWED_EMAILS', EMAIL);
   errors.mockReset().mockImplementation(() => {});
   h.jar.clear();
+  h.sent.cookie = undefined;
   h.setCookie.mockReset();
   await db.delete(s.user);
 });
@@ -136,5 +142,12 @@ describe('getSessionState', () => {
     expect((await getSessionState()).user?.email).toBe(EMAIL);
     expect(await row()).toEqual(before);
     expect(h.setCookie).not.toHaveBeenCalled();
+  });
+
+  it('tras cambiar la contraseña desde dentro, la pantalla que se repinta ve la sesión nueva', async () => {
+    await signIn();
+    h.sent.cookie = h.serialize(); // la petición sigue trayendo la sesión que se va a cerrar
+    await signIn();
+    expect((await getSessionState()).user?.email).toBe(EMAIL);
   });
 });

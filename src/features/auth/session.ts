@@ -1,5 +1,5 @@
 import 'server-only';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { cache } from 'react';
 import { isAllowedEmail } from '@/features/auth/allowlist';
@@ -9,8 +9,12 @@ import { safeNext } from '@/features/auth/safe-next';
 // Una sola lectura de la sesión por petición (layout y página llaman a requireUser).
 // La caché es por petición: un login/logout dentro de la misma petición seguiría viendo la sesión anterior.
 export const getSessionState = cache(async () => {
+  // Si una acción acaba de cambiar la sesión, Next repinta en la misma petición: `headers()` trae aún la cookie
+  // anterior y solo `cookies()` tiene la nueva. Sin esto, cambiar la contraseña desde Ajustes llevaba a /login.
+  const requestHeaders = new Headers(await headers());
+  requestHeaders.set('cookie', (await cookies()).toString());
   // Sin renovar: una pantalla alargaría la fila sin poder escribir la cookie. Lo hace `refreshSessionAction`.
-  const session = await auth.api.getSession({ headers: await headers(), query: { disableRefresh: true } });
+  const session = await auth.api.getSession({ headers: requestHeaders, query: { disableRefresh: true } });
   if (!session) return { user: null, denied: false };
   if (!isAllowedEmail(session.user.email)) return { user: null, denied: true };
   return { user: session.user, denied: false };

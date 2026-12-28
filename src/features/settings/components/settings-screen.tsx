@@ -4,6 +4,7 @@ import { useSettings } from '@/features/settings/hooks/use-settings';
 import { Button } from '@/shared/components/ui/button';
 import { Skeleton } from '@/shared/components/ui/skeleton';
 import { useOnline } from '@/shared/hooks/use-online';
+import { AccessSection } from './access-section';
 import { AccountsSection } from './accounts-section';
 import { CategoriesSection } from './categories-section';
 import { NotificationsSection } from './notifications-section';
@@ -47,6 +48,7 @@ export function SettingsScreen({ vapidPublicKey }: { vapidPublicKey: string | nu
           <SettingsSection id="ajustes-tema" title="Tema">
             <div className="py-3"><ThemeControl /></div>
           </SettingsSection>
+          <AccessSection access={data.access} />
           <SignOutSection />
         </>
       )}

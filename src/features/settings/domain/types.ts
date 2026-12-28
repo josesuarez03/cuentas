@@ -15,9 +15,11 @@ export interface SettingsRecurring {
 export interface SettingsPocket { id: string; name: string; accountId: string; monthlyLimitCents: number }
 export interface SettingsFund { id: string; name: string; accountId: string; monthlyAllocationCents: number; balanceCents: number }
 export interface Preferences { emailNotifications: boolean; pushNotifications: boolean }
+/** Cómo entra el usuario en su cuenta. */
+export interface Access { email: string; hasPassword: boolean; hasGoogle: boolean }
 export interface SettingsView {
   accounts: SettingsAccount[]; categories: SettingsCategory[]; recurring: SettingsRecurring[];
-  pockets: SettingsPocket[]; funds: SettingsFund[]; preferences: Preferences;
+  pockets: SettingsPocket[]; funds: SettingsFund[]; preferences: Preferences; access: Access;
 }
 export const settingsKey = ['settings'] as const;
 export const ACCOUNT_TYPE_LABEL: Record<AccountType, string> = {

@@ -3,7 +3,7 @@ import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { currentYearMonth, type YearMonth } from '@/lib/year-month';
 import { installmentProgress } from '../domain/installments';
-import type { Preferences, SettingsView } from '../domain/types';
+import type { Access, Preferences, SettingsView } from '../domain/types';
 
 export async function getPreferences(db: Db, userId: string): Promise<Preferences> {
   await db.insert(s.userSettings).values({ userId }).onConflictDoNothing();
@@ -19,8 +19,22 @@ export async function updatePreferences(db: Db, userId: string, patch: Partial<P
   await db.update(s.userSettings).set({ ...patch, updatedAt: new Date() }).where(eq(s.userSettings.userId, userId));
 }
 
+/** La contraseña y los tokens no salen de la base de datos: solo si hay contraseña. */
+async function getAccess(db: Db, userId: string): Promise<Access> {
+  const rows = await db.select({
+    email: s.user.email,
+    providerId: s.account.providerId,
+    withPassword: sql<boolean>`${s.account.password} is not null`,
+  }).from(s.user).leftJoin(s.account, eq(s.account.userId, s.user.id)).where(eq(s.user.id, userId));
+  return {
+    email: rows[0].email,
+    hasPassword: rows.some((r) => r.providerId === 'credential' && r.withPassword),
+    hasGoogle: rows.some((r) => r.providerId === 'google'),
+  };
+}
+
 export async function getSettings(db: Db, userId: string, ym: YearMonth = currentYearMonth()): Promise<SettingsView> {
-  const [accounts, categories, items, pockets, funds, preferences] = await Promise.all([
+  const [accounts, categories, items, pockets, funds, preferences, access] = await Promise.all([
     db.select({
       id: s.bankAccounts.id, name: s.bankAccounts.name, bank: s.bankAccounts.bank,
       type: s.bankAccounts.type, defaultSavingsPercent: s.bankAccounts.defaultSavingsPercent,
@@ -50,6 +64,7 @@ export async function getSettings(db: Db, userId: string, ym: YearMonth = curren
       .groupBy(s.funds.id)
       .orderBy(asc(s.funds.name)),
     getPreferences(db, userId),
+    getAccess(db, userId),
   ]);
 
   const categoryById = new Map(categories.map((c) => [c.id, c]));
@@ -69,5 +84,5 @@ export async function getSettings(db: Db, userId: string, ym: YearMonth = curren
     };
   });
 
-  return { accounts, categories, recurring, pockets, funds, preferences };
+  return { accounts, categories, recurring, pockets, funds, preferences, access };
 }
