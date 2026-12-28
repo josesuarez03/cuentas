@@ -5,13 +5,17 @@ import { ensureMonth, findMonth } from '@/features/month/server/months';
 import type { Senders } from '@/features/notifications/server/notify';
 import { createTestDb } from '@/test/db';
 import { createFixture } from '@/test/fixtures';
+import { pruneAuthRows } from '@/features/auth/server/codes';
 import { runDaily } from './run-daily';
+
+vi.mock('@/features/auth/server/codes', () => ({ pruneAuthRows: vi.fn() }));
 
 let db: Db;
 let senders: { email: ReturnType<typeof vi.fn>; push: ReturnType<typeof vi.fn> };
 const deps = () => ({ baseUrl: 'https://k.test', senders: senders as unknown as Senders });
 
 beforeEach(async () => {
+  vi.mocked(pruneAuthRows).mockReset().mockResolvedValue(undefined);
   vi.stubEnv('ALLOWED_EMAILS', 'u1@example.com,u2@example.com');
   db = await createTestDb();
   await createFixture(db, 'u1');
@@ -44,5 +48,19 @@ describe('runDaily', () => {
     const summary = await runDaily(db, new Date('2026-12-24T07:00:00Z'), deps());   // jueves 24: cobro de las dos nóminas
     expect(summary).toMatchObject({ users: 2, sent: 1, errors: 1 });
     expect((await db.select().from(s.notificationsLog)).map((r) => r.userId)).toEqual(['u2']); // el de u1 queda libre para reintentar
+  });
+  it('limpia los códigos y fallos de acceso una sola vez, haya los usuarios que haya', async () => {
+    await createFixture(db, 'u2');
+    const now = new Date('2026-11-01T07:00:00Z');
+    expect(await runDaily(db, now, deps())).toMatchObject({ users: 2, errors: 0 });
+    expect(pruneAuthRows).toHaveBeenCalledOnce();
+    expect(vi.mocked(pruneAuthRows).mock.calls[0][1]).toBe(now);
+  });
+  it('si la limpieza falla, cuenta un error y los usuarios se procesan igual', async () => {
+    vi.mocked(pruneAuthRows).mockRejectedValue(new Error('caída'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await runDaily(db, new Date('2026-11-01T07:00:00Z'), deps())).toMatchObject({ users: 1, monthsCreated: 1, errors: 1 });
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
 });

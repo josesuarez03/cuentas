@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { isAllowedEmail } from '@/features/auth/allowlist';
+import { pruneAuthRows } from '@/features/auth/server/codes';
 import { rollMonth } from '@/features/month/server/lifecycle';
 import { getUserCalendar } from '@/features/month/server/payday';
 import { notifyUser, type Senders } from '@/features/notifications/server/notify';
@@ -22,6 +23,12 @@ export async function runDaily(db: Db, now: Date, deps: { baseUrl: string; sende
     .where(sql`exists (select 1 from ${s.bankAccounts} where ${s.bankAccounts.userId} = ${s.user.id})`);
   const users = rows.filter((u) => isAllowedEmail(u.email));
   const summary: DailySummary = { users: users.length, monthsCreated: 0, monthsClosed: 0, sent: 0, failed: 0, errors: 0 };
+  try {
+    await pruneAuthRows(db, now);
+  } catch (error) {
+    console.error('cron diario: limpieza de códigos y fallos de acceso', error);
+    summary.errors++;
+  }
   for (const u of users) {
     try {
       const cal = await getUserCalendar(db, u.id);
