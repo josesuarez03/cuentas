@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { recomputeView } from '@/features/month/domain/month-view';
 import type { MonthResponse } from '@/features/month/hooks/use-month';
 import { todayIso } from '@/lib/iso-date';
+import { entryView } from '@/test/month-view';
 import { HomeScreen } from './home-screen';
 
 const { push, useMonth } = vi.hoisted(() => ({ push: vi.fn(), useMonth: vi.fn() }));
@@ -15,10 +16,10 @@ vi.mock('@/features/wealth/hooks/use-wealth', () => ({ useWealth: () => ({ data:
 vi.mock('@/features/month/components/add-entry-sheet', () => ({ AddEntrySheet: () => null }));
 vi.mock('@/features/wealth/components/update-balance-sheet', () => ({ UpdateBalanceSheet: () => null }));
 
-const nomina = { id: 'e1', kind: 'income' as const, name: 'Extra', note: '', amountCents: 5000, status: 'pending' as const };
+const nomina = entryView({ id: 'e1', kind: 'income', name: 'Extra', amountCents: 5000, status: 'pending' });
 const data: MonthResponse = {
   view: recomputeView({
-    yearMonth: '2027-02', status: 'open', pockets: [], funds: [], split: [],
+    yearMonth: '2027-02', status: 'open', cards: [], nextStatements: [], pockets: [], funds: [], split: [],
     categories: [{ id: 'ing', name: 'Ingresos', totalCents: 0, entries: [nomina] }],
   }),
   catalog: { categories: [], accounts: [] } as unknown as MonthResponse['catalog'],

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { entryView } from '@/test/month-view';
 import { recomputeView, type MonthViewBase } from './month-view';
 import { confirmTarget } from './confirm-target';
 
 const base: MonthViewBase = {
-  yearMonth: '2026-10', status: 'open', pockets: [], funds: [], split: [],
+  yearMonth: '2026-10', status: 'open', cards: [], nextStatements: [], pockets: [], funds: [], split: [],
   categories: [{ id: 'ing', name: 'Ingresos', totalCents: 0, entries: [
-    { id: 'e1', kind: 'income', name: 'Nómina', note: '', amountCents: 187000, status: 'pending' },
-    { id: 'e2', kind: 'income', name: 'Bizum', note: '', amountCents: 2000, status: 'confirmed' },
-    { id: 'e3', kind: 'expense', name: 'Alquiler', note: '', amountCents: 48000, status: null },
+    entryView({ id: 'e1', kind: 'income', name: 'Nómina', note: '', amountCents: 187000, status: 'pending' }),
+    entryView({ id: 'e2', kind: 'income', name: 'Bizum', note: '', amountCents: 2000, status: 'confirmed' }),
+    entryView({ id: 'e3', kind: 'expense', name: 'Alquiler', note: '', amountCents: 48000, status: null }),
   ] }],
 };
 

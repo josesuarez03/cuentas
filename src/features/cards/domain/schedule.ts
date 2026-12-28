@@ -7,7 +7,8 @@ export const MAX_INSTALLMENTS = 120;
 
 export interface ScheduledInstallment { number: number; chargeOn: IsoDate; amountCents: number }
 
-const chargeIn = (ym: YearMonth, chargeDay: number): IsoDate => `${ym}-${String(chargeDay).padStart(2, '0')}`;
+/** Día de cobro de una tarjeta dentro de `ym`. */
+export const chargeIn = (ym: YearMonth, chargeDay: number): IsoDate => `${ym}-${String(chargeDay).padStart(2, '0')}`;
 
 /** Primer cobro posterior a la compra: la del propio día de cobro entra en el siguiente. */
 export function chargeOnFor(purchaseDate: IsoDate, chargeDay: number): IsoDate {
@@ -40,6 +41,13 @@ export function buildSchedule(p: {
 export function describeCharge(chargeOn: IsoDate): string {
   const [month] = formatMonthName(chargeOn.slice(0, 7)).split(' ');
   return `Se cobra el ${formatShortIso(chargeOn)} · cuenta en ${month}`;
+}
+
+/** `'Pago completo · 30 dic'` o `'Cuota 2 de 3 · Otros'` */
+export function purchaseNote(p: { number: number; total: number; purchaseDate: IsoDate; categoryName: string }): string {
+  return p.total === 1
+    ? `Pago completo · ${formatShortIso(p.purchaseDate)}`
+    : `Cuota ${p.number} de ${p.total} · ${p.categoryName}`;
 }
 
 /** Día en que se carga una suscripción: el cobro de su mes o, si ya había pasado al crearla, el siguiente. */

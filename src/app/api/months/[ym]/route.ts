@@ -35,7 +35,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ym:
     if (nextPrepared) earlyIncomes = await pendingPaydays(db, user.id, next, holidayRegion);
   }
 
-  const view = await getMonthView(db, user.id, ym);
+  const view = await getMonthView(db, user.id, ym, current);
   if (!view) return Response.json({ error: 'No hay datos de este mes.' }, { status: 404 });
 
   const upcoming = ym === current ? await getUpcoming(db, user.id, addMonths(ym, 1)) : null;

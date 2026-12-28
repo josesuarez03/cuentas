@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { recomputeView, type MonthViewBase } from '@/features/month/domain/month-view';
 import type { WealthView } from '@/features/wealth/domain/types';
+import { entryView } from '@/test/month-view';
 import { todoItems } from './todo';
 
 const base: MonthViewBase = {
@@ -8,13 +9,15 @@ const base: MonthViewBase = {
   status: 'open',
   categories: [
     { id: 'ing', name: 'Ingresos', totalCents: 0, entries: [
-      { id: 'e1', kind: 'income', name: 'Nómina', note: 'Pendiente · Mensual · BBVA principal', amountCents: 187000, status: 'pending' },
-      { id: 'e2', kind: 'income', name: 'Bizum', note: 'Puntual · BBVA principal', amountCents: 2000, status: 'confirmed' },
+      entryView({ id: 'e1', kind: 'income', name: 'Nómina', note: 'Pendiente · Mensual · BBVA principal', amountCents: 187000, status: 'pending' }),
+      entryView({ id: 'e2', kind: 'income', name: 'Bizum', note: 'Puntual · BBVA principal', amountCents: 2000, status: 'confirmed' }),
     ] },
     { id: 'piso', name: 'Piso', totalCents: 0, entries: [
-      { id: 'e3', kind: 'expense', name: 'Alquiler', note: 'Mensual · BBVA principal', amountCents: 48000, status: null },
+      entryView({ id: 'e3', kind: 'expense', name: 'Alquiler', note: 'Mensual · BBVA principal', amountCents: 48000, status: null }),
     ] },
   ],
+  cards: [],
+  nextStatements: [],
   pockets: [],
   funds: [],
   split: [],
@@ -64,8 +67,8 @@ describe('nómina con día de cobro (5.8)', () => {
     const v = recomputeView({
       ...base,
       categories: [{ ...base.categories[0], entries: [
-        { id: 'a', kind: 'income', name: 'Extra', note: '', amountCents: 100, status: 'pending', paydayDate: '2026-12-24' },
-        { id: 'b', kind: 'income', name: 'Nómina', note: '', amountCents: 100, status: 'pending', paydayDate: '2026-12-22' },
+        entryView({ id: 'a', kind: 'income', name: 'Extra', note: '', amountCents: 100, status: 'pending', paydayDate: '2026-12-24' }),
+        entryView({ id: 'b', kind: 'income', name: 'Nómina', note: '', amountCents: 100, status: 'pending', paydayDate: '2026-12-22' }),
       ] }],
     });
     expect(todoItems(v, null, '2026-12-22').map((t) => t.targetId)).toEqual(['b', 'a']);

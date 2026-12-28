@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { entryView } from '@/test/month-view';
 import {
-  isMonthEmpty, pocketProgress, recomputeView, withEntryAmount, withFundSpend, withIncomeConfirmed, withPocketExpense,
+  isMonthEmpty, mapEntries, pocketProgress, recomputeView, withEntryAmount, withFundSpend, withIncomeConfirmed, withPocketExpense,
   type MonthViewBase,
 } from './month-view';
 
@@ -9,19 +10,32 @@ const base: MonthViewBase = {
   status: 'open',
   categories: [
     { id: 'ing', name: 'Ingresos', totalCents: 0, entries: [
-      { id: 'e1', kind: 'income', name: 'Nómina', note: 'Pendiente · Mensual · BBVA principal', amountCents: 187000, status: 'pending' },
+      entryView({ id: 'e1', kind: 'income', name: 'Nómina', note: 'Pendiente · Mensual · BBVA principal', amountCents: 187000, status: 'pending' }),
     ] },
     { id: 'piso', name: 'Piso', totalCents: 0, entries: [
-      { id: 'e2', kind: 'expense', name: 'Alquiler', note: 'Mensual · BBVA principal', amountCents: 48000, status: null },
-      { id: 'e3', kind: 'expense', name: 'Luz', note: 'Mensual · BBVA principal', amountCents: 4500, status: null },
+      entryView({ id: 'e2', kind: 'expense', name: 'Alquiler', note: 'Mensual · BBVA principal', amountCents: 48000, status: null }),
+      entryView({ id: 'e3', kind: 'expense', name: 'Luz', note: 'Mensual · BBVA principal', amountCents: 4500, status: null }),
     ] },
   ],
+  cards: [],
+  nextStatements: [],
   pockets: [{ id: 'p', name: 'Ocio', limitCents: 15000, spentCents: 0 }],
   funds: [{ id: 'f', name: 'Regalos', allocatedCents: 5000, balanceCents: 13500 }],
   split: [
     { accountId: 'trade', accountName: 'Trade', percent: 80, cents: 0 },
     { accountId: 'bbva', accountName: 'BBVA ahorro', percent: 20, cents: 0 },
   ],
+};
+
+const withCard: MonthViewBase = {
+  ...base,
+  cards: [{ accountId: 'visa', name: 'Tarjeta BBVA', chargeOn: '2026-11-05', totalCents: 0, entries: [
+    entryView({ id: 'c1', name: 'Móvil', amountCents: 8966, origin: 'purchase', purchaseId: 'p1', installmentId: 'i2' }),
+    entryView({ id: 'c2', name: 'Spotify', amountCents: 1199, origin: 'recurring', recurringItemId: 'r1' }),
+  ] }],
+  nextStatements: [{ accountId: 'visa', name: 'Tarjeta BBVA', chargeOn: '2026-12-05', totalCents: 0, entries: [
+    entryView({ id: 'i3', name: 'Móvil', amountCents: 8966, origin: 'purchase', purchaseId: 'p1', installmentId: 'i3' }),
+  ] }],
 };
 
 describe('recomputeView', () => {
@@ -41,11 +55,53 @@ describe('withEntryAmount', () => {
   });
 });
 
+describe('tarjeta en la vista', () => {
+  const v = recomputeView(withCard);
+  const plain = recomputeView(base);
+
+  it('el recibo del mes resta una vez y el próximo, nada', () => {
+    expect(v.cards[0].totalCents).toBe(-10165);
+    expect(v.nextStatements[0].totalCents).toBe(8966);
+    expect(v.calc.expenseCents).toBe(plain.calc.expenseCents + 10165);
+    expect(v.calc.availableCents).toBe(plain.calc.availableCents - 10165);
+  });
+  it('withEntryAmount también cambia una suscripción de la tarjeta', () => {
+    const a = withEntryAmount(v, 'c2', 1299);
+    expect(a.cards[0].totalCents).toBe(-10265);
+    expect(a.calc.availableCents).toBe(v.calc.availableCents - 100);
+  });
+});
+
+describe('mapEntries', () => {
+  const v = recomputeView(withCard);
+
+  it('recalcula el total de categoría, tarjeta, próximo recibo y disponible', () => {
+    const a = mapEntries(v, (e) => (e.kind === 'expense' ? { ...e, amountCents: e.amountCents + 100 } : e));
+    expect(a.categories.map((c) => c.totalCents)).toEqual([187000, -52700]);
+    expect(a.cards[0].totalCents).toBe(-10365);
+    expect(a.nextStatements[0].totalCents).toBe(9066);
+    expect(a.calc.availableCents).toBe(v.calc.availableCents - 400);
+  });
+  it('null quita la partida, y el grupo que se queda vacío desaparece', () => {
+    const a = mapEntries(v, (e) => (e.purchaseId === 'p1' || e.id === 'e1' ? null : e));
+    expect(a.categories.map((c) => c.id)).toEqual(['piso']);
+    expect(a.cards[0].entries.map((e) => e.id)).toEqual(['c2']);
+    expect(a.cards[0].totalCents).toBe(-1199);
+    expect(a.nextStatements).toEqual([]);
+    expect(a.calc.availableCents).toBe(v.calc.availableCents - 187000 + 8966);
+  });
+});
+
 describe('isMonthEmpty', () => {
   it('vacío sin partidas, bolsas ni huchas', () => {
     expect(isMonthEmpty({ ...base, categories: [], pockets: [], funds: [] })).toBe(true);
     expect(isMonthEmpty({ ...base, categories: [], funds: [] })).toBe(false);
     expect(isMonthEmpty(base)).toBe(false);
+  });
+  it('no lo está si solo hay tarjeta o próximo recibo', () => {
+    const empty = { ...base, categories: [], pockets: [], funds: [] };
+    expect(isMonthEmpty({ ...empty, cards: withCard.cards })).toBe(false);
+    expect(isMonthEmpty({ ...empty, nextStatements: withCard.nextStatements })).toBe(false);
   });
 });
 

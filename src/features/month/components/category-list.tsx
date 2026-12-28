@@ -1,6 +1,8 @@
 'use client';
 
-import { pocketProgress, signOf, type CategoryGroup, type MonthView, type PocketView } from '@/features/month/domain/month-view';
+import type { ReactNode } from 'react';
+import { pocketProgress, signOf, type CategoryGroup, type EntryView, type MonthView, type PocketView } from '@/features/month/domain/month-view';
+import { formatShortIso } from '@/lib/iso-date';
 import { formatEuros } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/shared/components/ui/accordion';
@@ -11,8 +13,8 @@ import { useOnline } from '@/shared/hooks/use-online';
 
 const listFormat = new Intl.ListFormat('es', { type: 'conjunction' });
 
-function Summary({ title, note, noteTone = 'muted', amount }: {
-  title: string; note: string; noteTone?: 'muted' | 'aviso' | 'alerta'; amount: number;
+function Summary({ title, note, noteTone = 'muted', amount, signed = true }: {
+  title: string; note: string; noteTone?: 'muted' | 'aviso' | 'alerta'; amount: number; signed?: boolean;
 }) {
   return (
     <AccordionTrigger className="min-h-14 items-center gap-2 rounded-none py-0 text-base font-normal text-ink hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0 **:data-[slot=accordion-trigger-icon]:size-[18px] **:data-[slot=accordion-trigger-icon]:text-ink-muted">
@@ -22,7 +24,7 @@ function Summary({ title, note, noteTone = 'muted', amount }: {
           'text-ink-muted': noteTone === 'muted', 'text-aviso': noteTone === 'aviso', 'text-alerta': noteTone === 'alerta',
         })}>{note}</span>
       </span>
-      <span className={cn('text-base font-semibold', amount > 0 && 'text-positivo')}>{formatEuros(amount, { sign: true })}</span>
+      <span className={cn('text-base font-semibold', signed && amount > 0 && 'text-positivo')}>{formatEuros(amount, { sign: signed })}</span>
     </AccordionTrigger>
   );
 }
@@ -32,6 +34,18 @@ function categoryNote(c: CategoryGroup): { note: string; tone: 'muted' | 'aviso'
   if (pending.length > 0) return { note: `${pending.map((e) => e.name).join(', ')} pendiente`, tone: 'aviso' };
   if (c.entries.length === 1) return { note: c.entries[0].note, tone: 'muted' };
   return { note: `${c.entries.length} partidas`, tone: 'muted' };
+}
+
+function EntryRow({ entry, children }: { entry: EntryView; children: ReactNode }) {
+  return (
+    <div className="flex min-h-12 items-center gap-2 border-t border-line py-1">
+      <span className="flex-1 text-[15px] leading-[22px]">
+        {entry.name}
+        <span className={cn('block text-[13px] leading-[18px]', entry.status === 'pending' ? 'text-aviso' : 'text-ink-muted')}>{entry.note}</span>
+      </span>
+      {children}
+    </div>
+  );
 }
 
 function PocketRow({ pocket }: { pocket: PocketView }) {
@@ -69,6 +83,17 @@ export function CategoryList({ view, onAmountChange, onAddPocketExpense, onSpend
   const editable = view.status === 'open' && online;
   const pocketsLeft = view.pockets.reduce((acc, p) => acc + p.limitCents - p.spentCents, 0);
 
+  const entryRow = (e: EntryView) => (
+    <EntryRow key={e.id} entry={e}>
+      {/* El importe de una cuota no se cambia aquí: el servidor lo rechaza. */}
+      {editable && e.origin !== 'purchase' ? (
+        <AmountEditor cents={e.amountCents} label={e.name} sign={signOf(e.kind)} onSave={(cents) => onAmountChange(e.id, cents)} />
+      ) : (
+        <span className="text-[15px] font-medium">{formatEuros(signOf(e.kind) * e.amountCents, { sign: true })}</span>
+      )}
+    </EntryRow>
+  );
+
   return (
     <Accordion type="multiple" className="flex flex-col">
       {view.categories.map((c) => {
@@ -77,23 +102,36 @@ export function CategoryList({ view, onAmountChange, onAddPocketExpense, onSpend
           <AccordionItem key={c.id} value={`category-${c.id}`} className="border-b border-line">
             <Summary title={c.name} note={note} noteTone={tone} amount={c.totalCents} />
             <AccordionContent className="pb-0">
-              {c.entries.map((e) => (
-                <div key={e.id} className="flex min-h-12 items-center gap-2 border-t border-line py-1">
-                  <span className="flex-1 text-[15px] leading-[22px]">
-                    {e.name}
-                    <span className={cn('block text-[13px] leading-[18px]', e.status === 'pending' ? 'text-aviso' : 'text-ink-muted')}>{e.note}</span>
-                  </span>
-                  {editable ? (
-                    <AmountEditor cents={e.amountCents} label={e.name} sign={signOf(e.kind)} onSave={(cents) => onAmountChange(e.id, cents)} />
-                  ) : (
-                    <span className="text-[15px] font-medium">{formatEuros(signOf(e.kind) * e.amountCents, { sign: true })}</span>
-                  )}
-                </div>
-              ))}
+              {c.entries.map(entryRow)}
             </AccordionContent>
           </AccordionItem>
         );
       })}
+
+      {view.cards.map((c) => (
+        <AccordionItem key={c.accountId} value={`card-${c.accountId}`} className="border-b border-line">
+          <Summary title={c.name} note={`Se cobra el ${formatShortIso(c.chargeOn)}`} amount={c.totalCents} />
+          <AccordionContent className="pb-0">{c.entries.map(entryRow)}</AccordionContent>
+        </AccordionItem>
+      ))}
+
+      {view.nextStatements.map((n) => (
+        <AccordionItem key={n.accountId} value={`next-${n.accountId}`} className="border-b border-line">
+          <Summary
+            title={view.nextStatements.length > 1 ? `Próximo recibo · ${n.name}` : 'Próximo recibo'}
+            note={`${formatShortIso(n.chargeOn)} · no resta aún`}
+            amount={n.totalCents}
+            signed={false}
+          />
+          <AccordionContent className="pb-0">
+            {n.entries.map((e) => (
+              <EntryRow key={e.id} entry={e}>
+                <span className="text-[15px] font-medium">{formatEuros(e.amountCents)}</span>
+              </EntryRow>
+            ))}
+          </AccordionContent>
+        </AccordionItem>
+      ))}
 
       {view.pockets.length > 0 && (
         <AccordionItem value="pockets" className="border-b border-line">

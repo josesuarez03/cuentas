@@ -1,12 +1,13 @@
-import { and, asc, desc, eq, gt, gte, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNotNull, lt, lte, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { subscriptionPaysOn } from '@/features/cards/domain/schedule';
+import { chargeIn, DEFAULT_CHARGE_DAY, purchaseNote, subscriptionPaysOn } from '@/features/cards/domain/schedule';
 import { cardChargeDays, materializeInstallments } from '@/features/cards/server/purchases';
+import { cardStatements } from '@/features/cards/server/statements';
 import { generateEntries, type GeneratedEntry } from '@/features/month/domain/generation';
-import { recomputeView, type CategoryGroup, type MonthView } from '@/features/month/domain/month-view';
+import { recomputeView, type CardGroup, type CategoryGroup, type EntryView, type MonthView } from '@/features/month/domain/month-view';
 import { todayIso, type IsoDate } from '@/lib/iso-date';
-import type { YearMonth } from '@/lib/year-month';
+import { addMonths, currentYearMonth, type YearMonth } from '@/lib/year-month';
 import { getUserCalendar, pendingPaydays } from './payday';
 
 export async function findMonth(db: Db, userId: string, ym: YearMonth) {
@@ -142,27 +143,41 @@ export async function ensureMonth(db: Db, userId: string, ym: YearMonth, now: Da
 
 const FREQUENCY_LABEL = { monthly: 'Mensual', bimonthly: 'Cada 2 meses', annual: 'Anual' } as const;
 
+type Frequency = typeof s.recurringItems.$inferSelect.frequency;
+
+/** `where` es la cuenta o, dentro de una tarjeta, la categoría. */
 function noteFor(r: {
   status: 'pending' | 'confirmed' | null;
-  frequency: 'monthly' | 'bimonthly' | 'annual' | 'installments' | null;
+  frequency: Frequency | null;
   installmentNumber: number | null;
   installmentsTotal: number | null;
-  accountName: string;
-}): string {
+}, where: string): string {
   const when = r.frequency === null
     ? 'Puntual'
     : r.frequency === 'installments'
       ? `Cuota ${r.installmentNumber} de ${r.installmentsTotal}`
       : FREQUENCY_LABEL[r.frequency];
   const pending = r.status === 'pending' ? 'Pendiente · ' : '';
-  return `${pending}${when} · ${r.accountName}`;
+  return `${pending}${when} · ${where}`;
 }
 
-export async function getMonthView(db: Db, userId: string, ym: YearMonth): Promise<MonthView | null> {
+const isLoan = (kind: EntryView['kind']) => kind === 'loan_out' || kind === 'loan_repayment';
+
+function originOf(r: { kind: EntryView['kind']; installmentId: string | null; frequency: Frequency | null }): EntryView['origin'] {
+  if (r.installmentId) return 'purchase';
+  if (isLoan(r.kind)) return 'loan';
+  if (r.frequency === null) return 'one_off';
+  return r.frequency === 'installments' ? 'plan' : 'recurring';
+}
+
+/** `current` decide si lleva el próximo recibo: solo el mes actual lo enseña. */
+export async function getMonthView(
+  db: Db, userId: string, ym: YearMonth, current: YearMonth = currentYearMonth(),
+): Promise<MonthView | null> {
   const month = await findMonth(db, userId, ym);
   if (!month) return null;
 
-  const [cats, rows, pending, pocketRows, spentRows, fundRows, splitRows] = await Promise.all([
+  const [cats, rows, pending, pocketRows, spentRows, fundRows, splitRows, nextStatements] = await Promise.all([
     db.select().from(s.categories)
       .where(eq(s.categories.userId, userId))
       .orderBy(asc(s.categories.sortOrder), asc(s.categories.name)),
@@ -174,13 +189,26 @@ export async function getMonthView(db: Db, userId: string, ym: YearMonth): Promi
       status: s.entries.status,
       installmentNumber: s.entries.installmentNumber,
       categoryId: s.entries.categoryId,
+      categoryName: s.categories.name,
+      accountId: s.entries.accountId,
       accountName: s.bankAccounts.name,
+      accountType: s.bankAccounts.type,
+      chargeDay: s.bankAccounts.chargeDay,
+      recurringItemId: s.entries.recurringItemId,
       frequency: s.recurringItems.frequency,
       installmentsTotal: s.recurringItems.installmentsTotal,
+      installmentId: s.entries.cardInstallmentId,
+      purchase: { id: s.cardPurchases.id, date: s.cardPurchases.purchaseDate, installmentsTotal: s.cardPurchases.installmentsTotal },
+      loanId: s.entries.loanId,
+      loanRepaidMonthId: s.loans.repaidMonthId,
     })
       .from(s.entries)
+      .innerJoin(s.categories, eq(s.entries.categoryId, s.categories.id))
       .innerJoin(s.bankAccounts, eq(s.entries.accountId, s.bankAccounts.id))
       .leftJoin(s.recurringItems, eq(s.entries.recurringItemId, s.recurringItems.id))
+      .leftJoin(s.cardInstallments, eq(s.entries.cardInstallmentId, s.cardInstallments.id))
+      .leftJoin(s.cardPurchases, eq(s.cardInstallments.purchaseId, s.cardPurchases.id))
+      .leftJoin(s.loans, eq(s.entries.loanId, s.loans.id))
       .where(eq(s.entries.monthId, month.id))
       .orderBy(asc(s.entries.createdAt), asc(s.entries.name)),
     month.status === 'open'
@@ -197,9 +225,12 @@ export async function getMonthView(db: Db, userId: string, ym: YearMonth): Promi
       id: s.funds.id,
       name: s.funds.name,
       allocated: sql<number>`coalesce(sum(${s.fundMovements.amountCents}) filter (where ${s.fundMovements.monthId} = ${month.id} and ${s.fundMovements.amountCents} > 0), 0)::int`,
-      balance: sql<number>`coalesce(sum(${s.fundMovements.amountCents}), 0)::int`,
+      // Solo hasta este mes: uno preparado antes de tiempo no se ve en el actual.
+      balance: sql<number>`coalesce(sum(${s.fundMovements.amountCents}) filter (where ${lte(s.months.yearMonth, ym)}), 0)::int`,
     })
-      .from(s.funds).leftJoin(s.fundMovements, eq(s.fundMovements.fundId, s.funds.id))
+      .from(s.funds)
+      .leftJoin(s.fundMovements, eq(s.fundMovements.fundId, s.funds.id))
+      .leftJoin(s.months, eq(s.fundMovements.monthId, s.months.id))
       .where(eq(s.funds.userId, userId)).groupBy(s.funds.id, s.funds.name).orderBy(asc(s.funds.name)),
     db.select({
       accountId: s.monthSavingsSplit.accountId,
@@ -209,6 +240,7 @@ export async function getMonthView(db: Db, userId: string, ym: YearMonth): Promi
       .from(s.monthSavingsSplit).innerJoin(s.bankAccounts, eq(s.monthSavingsSplit.accountId, s.bankAccounts.id))
       .where(eq(s.monthSavingsSplit.monthId, month.id))
       .orderBy(desc(s.monthSavingsSplit.percent), asc(s.bankAccounts.name)),
+    ym === current ? cardStatements(db, userId, addMonths(ym, 1)) : Promise.resolve([]),
   ]);
 
   const topOf = new Map(cats.map((c) => [c.id, c.parentId ?? c.id]));
@@ -218,12 +250,31 @@ export async function getMonthView(db: Db, userId: string, ym: YearMonth): Promi
   const paydays = new Map<string, IsoDate>();
   for (const p of pending) paydays.set(p.entryId, p.paydayDate);
 
+  const cards = new Map<string, CardGroup>();
+  const cardOf = (r: (typeof rows)[number]): CardGroup => {
+    const card = cards.get(r.accountId) ?? {
+      accountId: r.accountId, name: r.accountName, chargeOn: chargeIn(ym, r.chargeDay ?? DEFAULT_CHARGE_DAY), totalCents: 0, entries: [],
+    };
+    cards.set(r.accountId, card);
+    return card;
+  };
+
   for (const r of rows) {
-    const group = groups.get(topOf.get(r.categoryId) ?? r.categoryId);
+    const onCard = r.kind === 'expense' && r.accountType === 'credit_card';
+    const group = onCard ? cardOf(r) : groups.get(topOf.get(r.categoryId) ?? r.categoryId);
     if (!group) continue;
+    const note = r.purchase
+      ? purchaseNote({
+        number: r.installmentNumber ?? 1, total: r.purchase.installmentsTotal, purchaseDate: r.purchase.date, categoryName: r.categoryName,
+      })
+      : noteFor(r, onCard ? r.categoryName : r.accountName);
     group.entries.push({
-      id: r.id, kind: r.kind, name: r.name, note: noteFor(r), amountCents: r.amountCents, status: r.status,
+      id: r.id, kind: r.kind, name: r.name, note, amountCents: r.amountCents, status: r.status,
       ...(r.kind === 'income' && r.status === 'pending' ? { paydayDate: paydays.get(r.id) ?? null } : {}),
+      categoryId: r.categoryId, categoryName: r.categoryName, accountId: r.accountId,
+      origin: originOf(r), recurringItemId: r.recurringItemId, purchaseId: r.purchase?.id ?? null, installmentId: r.installmentId,
+      // Lo mismo que rechaza `updateEntry`.
+      locked: r.kind === 'loan_repayment' || (r.kind === 'loan_out' && (r.loanId === null || r.loanRepaidMonthId !== null)),
     });
   }
 
@@ -233,6 +284,8 @@ export async function getMonthView(db: Db, userId: string, ym: YearMonth): Promi
     yearMonth: month.yearMonth,
     status: month.status,
     categories: [...groups.values()].filter((g) => g.entries.length > 0),
+    cards: [...cards.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    nextStatements,
     pockets: pocketRows.map((p) => ({ ...p, spentCents: spentOf.get(p.id) ?? 0 })),
     funds: fundRows.map((r) => ({ id: r.id, name: r.name, allocatedCents: Number(r.allocated), balanceCents: Number(r.balance) })),
     split: splitRows.map((r) => ({ ...r, cents: 0 })),
