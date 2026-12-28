@@ -152,3 +152,17 @@ export async function loginAction(input: { email: string; password: string }): P
     return fail('No hemos podido entrar. Inténtalo de nuevo.');
   }
 }
+
+/** Alarga la sesión y su cookie mientras se usa la app; así también queda recordado un dispositivo que entró con Google. */
+export async function refreshSessionAction(): Promise<void> {
+  try {
+    const requestHeaders = await headers();
+    // Primero sin renovar: a quien ya no tiene acceso no se le alarga la sesión.
+    const current = await auth.api.getSession({ headers: requestHeaders, query: { disableRefresh: true } });
+    if (!current || !isAllowedEmail(current.user.email)) return;
+    const session = await auth.api.getSession({ headers: requestHeaders });
+    if (session) await rememberDevice(db, session.user.id, (await getClient()).deviceId);
+  } catch (error) {
+    logError('Error al renovar la sesión:', error);
+  }
+}

@@ -9,7 +9,8 @@ import { safeNext } from '@/features/auth/safe-next';
 // Una sola lectura de la sesión por petición (layout y página llaman a requireUser).
 // La caché es por petición: un login/logout dentro de la misma petición seguiría viendo la sesión anterior.
 export const getSessionState = cache(async () => {
-  const session = await auth.api.getSession({ headers: await headers() });
+  // Sin renovar: una pantalla alargaría la fila sin poder escribir la cookie. Lo hace `refreshSessionAction`.
+  const session = await auth.api.getSession({ headers: await headers(), query: { disableRefresh: true } });
   if (!session) return { user: null, denied: false };
   if (!isAllowedEmail(session.user.email)) return { user: null, denied: true };
   return { user: session.user, denied: false };

@@ -23,6 +23,8 @@ export const auth = betterAuth({
     '/sign-in/email', '/sign-up/email', '/request-password-reset', '/reset-password', '/change-password', '/verify-password',
     '/delete-user', // también comprueba la contraseña si algún día se activa
   ],
+  // Dos meses sin usar la app; al usarla se renueva como mucho una vez al día (`refreshSessionAction`).
+  session: { expiresIn: 60 * 86_400, updateAge: 86_400 },
   databaseHooks: { user: { create: { before: guardNewUser } } },
   plugins: [nextCookies()],
 });
