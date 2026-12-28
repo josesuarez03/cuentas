@@ -289,7 +289,7 @@ mapEntries(view: MonthView, fn: (e: EntryView) => EntryView | null): MonthView /
 ```
 `getMonthView(db, userId, ym, current = currentYearMonth())`.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - Enero con móvil (cuota 2 de 3, 8966) y cena (5000): `cards[0].totalCents === -13966`, `chargeOn === '2027-01-05'`, y ninguna de las dos en `categories`.
   - Spotify pagado con tarjeta sale solo en `cards`; el disponible lo resta una vez.
   - Próximo recibo de enero con móvil 3 de 3 (8966) y zapatillas 1 de 3 (2000): total 10966, y el disponible no cambia. Vacío si `ym !== current`.
@@ -297,9 +297,9 @@ mapEntries(view: MonthView, fn: (e: EntryView) => EntryView | null): MonthView /
   - `isMonthEmpty` es falso si solo hay tarjeta. `mapEntries` recalcula el total de categoría, tarjeta y disponible.
   - `getUpcoming` añade una línea por tarjeta: nombre `Tarjeta BBVA`, nota `recibo del 5 feb`, `signedCents: -10966`.
   - `CategoryList`: la cabecera de la tarjeta dice «Se cobra el 5 ene»; la del próximo recibo, «5 feb · no resta aún», con el importe sin signo.
-- [ ] **Step 2:** `pnpm test src/features/month` → FAIL.
-- [ ] **Step 3:** Implementa. Grupo de tarjeta = gastos cuya cuenta es `credit_card`, colocado tras las categorías; el próximo recibo va justo debajo. `withEntryAmount` y `withIncomeConfirmed` pasan a usar `mapEntries`.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: recibo de la tarjeta desglosado en el mes`.
+- [x] **Step 2:** `pnpm test src/features/month` → FAIL.
+- [x] **Step 3:** Implementa. Grupo de tarjeta = gastos cuya cuenta es `credit_card`, colocado tras las categorías; el próximo recibo va justo debajo. `withEntryAmount` y `withIncomeConfirmed` pasan a usar `mapEntries`.
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: recibo de la tarjeta desglosado en el mes`.
 
 ---
 
