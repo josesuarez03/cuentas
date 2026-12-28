@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
-import { currentYearMonth, formatMonthName } from '@/lib/year-month';
+import { currentYearMonth, formatMonthName, formatMonthRange } from '@/lib/year-month';
 import { useMonthStore } from '@/features/month/store/month-store';
 
 export function MonthHeader() {
@@ -14,7 +14,10 @@ export function MonthHeader() {
       <Button variant="ghost" size="icon" className="size-11 text-ink-muted" aria-label="Mes anterior" onClick={() => shift(-1)}>
         <ChevronLeft className="size-5" />
       </Button>
-      <h1 className="min-w-44 text-center text-xl leading-[26px] font-semibold">{formatMonthName(ym)}</h1>
+      <div className="min-w-44 text-center">
+        <h1 className="text-xl leading-[26px] font-semibold">{formatMonthName(ym)}</h1>
+        <p className="text-[13px] text-ink-muted tabular-nums">{formatMonthRange(ym)}</p>
+      </div>
       <Button variant="ghost" size="icon" className="size-11 text-ink-muted" aria-label="Mes siguiente" disabled={isCurrent} onClick={() => shift(1)}>
         <ChevronRight className="size-5" />
       </Button>

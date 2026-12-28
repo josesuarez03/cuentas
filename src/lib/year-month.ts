@@ -1,3 +1,5 @@
+import { formatShortIso, startOfDay, todayIso, type IsoDate } from './iso-date';
+
 export type YearMonth = string;
 
 const PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -29,11 +31,28 @@ export function monthOf(ym: YearMonth): number {
   return Number(ym.slice(5, 7));
 }
 
+/** Día del mes natural anterior en que empieza cada mes: enero va del 28 de diciembre al 27 de enero. */
+export const CYCLE_START_DAY = 28;
+
+/** Mes de la app al que pertenece una fecha. */
+export function yearMonthOf(d: IsoDate): YearMonth {
+  const ym = d.slice(0, 7);
+  return Number(d.slice(8, 10)) >= CYCLE_START_DAY ? addMonths(ym, 1) : ym;
+}
+
+/** Primer y último día de `ym`. */
+export function monthRange(ym: YearMonth): { start: IsoDate; end: IsoDate } {
+  return { start: `${addMonths(ym, -1)}-${CYCLE_START_DAY}`, end: `${ym}-${CYCLE_START_DAY - 1}` };
+}
+
+/** `'28 dic – 27 ene'` */
+export function formatMonthRange(ym: YearMonth): string {
+  const { start, end } = monthRange(ym);
+  return `${formatShortIso(start)} – ${formatShortIso(end)}`;
+}
+
 export function currentYearMonth(now: Date = new Date(), timeZone = 'Europe/Madrid'): YearMonth {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit' }).formatToParts(now);
-  const year = parts.find((p) => p.type === 'year')!.value;
-  const month = parts.find((p) => p.type === 'month')!.value;
-  return `${year}-${month}`;
+  return yearMonthOf(todayIso(now, timeZone));
 }
 
 const monthName = new Intl.DateTimeFormat('es-ES', { month: 'long', timeZone: 'UTC' });
@@ -53,19 +72,9 @@ export function formatMonthNameOnly(ym: YearMonth): string {
   return monthName.format(new Date(Date.UTC(y, m - 1, 1)));
 }
 
-function offsetMinutes(at: Date, timeZone: string): number {
-  const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' })
-    .formatToParts(at).find((p) => p.type === 'timeZoneName')!.value; // 'GMT+01:00' o 'GMT'
-  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
-  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
-}
-
-/** Instante en que empieza `ym` en `timeZone` (dos pasadas por si el cambio de hora cae cerca). */
+/** Instante en que empieza `ym` en `timeZone`. */
 export function startOfMonth(ym: YearMonth, timeZone = 'Europe/Madrid'): Date {
-  const [y, m] = ym.split('-').map(Number);
-  const utc = Date.UTC(y, m - 1, 1);
-  const guess = utc - offsetMinutes(new Date(utc), timeZone) * 60_000;
-  return new Date(utc - offsetMinutes(new Date(guess), timeZone) * 60_000);
+  return startOfDay(monthRange(ym).start, timeZone);
 }
 
 export function formatShortDate(d: Date, timeZone = 'Europe/Madrid'): string {

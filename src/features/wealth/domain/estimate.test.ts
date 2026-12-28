@@ -4,7 +4,7 @@ import { buildWealth, estimateAt, flowOfEntry, type AccountRef } from './estimat
 const principal: AccountRef = { id: 'p', name: 'BBVA principal', type: 'checking' };
 const tarjeta: AccountRef = { id: 't', name: 'Tarjeta BBVA', type: 'credit_card' };
 const d = (iso: string) => new Date(iso);
-const NOW = d('2026-10-30T12:00:00Z');
+const NOW = d('2026-10-27T12:00:00Z');
 
 describe('flowOfEntry', () => {
   const base = { accountId: 'p', amountCents: 1000, createdAt: d('2026-10-01T00:00:00Z'), confirmedAt: null };

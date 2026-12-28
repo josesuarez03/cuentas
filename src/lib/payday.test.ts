@@ -23,15 +23,21 @@ describe('paydayDate (5.3)', () => {
     expect(paydayDate('2026-04', 3, 'before')).toBe('2026-04-01');
     expect(paydayDate('2026-04', 2, 'after')).toBe('2026-04-06');
   });
+  it('un día ≥ 28 se cobra en el mes natural anterior, que es cuando empieza el mes', () => {
+    expect(paydayDate('2027-01', 28)).toBe('2026-12-28');
+    expect(paydayDate('2026-12', 28)).toBe('2026-11-27'); // el 28/11 es sábado
+    expect(paydayDate('2027-03', 31)).toBe('2027-02-26'); // 28/2 es domingo
+    expect(paydayDate('2027-01', 27)).toBe('2027-01-27');
+  });
   it('cruza el año hacia atrás y hacia delante', () => {
     expect(paydayDate('2027-01', 1, 'before')).toBe('2026-12-31');
     expect(paydayDate('2027-01', 1, 'after')).toBe('2027-01-04');
-    expect(paydayDate('2028-12', 31, 'after')).toBe('2029-01-02');
+    expect(paydayDate('2029-01', 31, 'after')).toBe('2029-01-02');
   });
   it('días que el mes no tiene: se usa el último día', () => {
-    expect(paydayDate('2026-11', 31, 'before')).toBe('2026-11-30');
-    expect(paydayDate('2027-02', 31, 'before')).toBe('2027-02-26');
-    expect(paydayDate('2027-02', 31, 'after')).toBe('2027-03-01');
+    expect(paydayDate('2026-12', 31, 'before')).toBe('2026-11-30');
+    expect(paydayDate('2027-03', 31, 'before')).toBe('2027-02-26');
+    expect(paydayDate('2027-03', 31, 'after')).toBe('2027-03-01');
   });
   it('sale del mes si hace falta: 2/11/2026 sustituto de Todos los Santos', () => {
     expect(paydayDate('2026-11', 2, 'before')).toBe('2026-10-30');

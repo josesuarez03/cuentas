@@ -1,7 +1,7 @@
 // Solo servidor: date-holidays incluye datos de todos los países.
 import Holidays from 'date-holidays';
 import { addDays, type IsoDate } from './iso-date';
-import type { YearMonth } from './year-month';
+import { addMonths, CYCLE_START_DAY, type YearMonth } from './year-month';
 
 export type PaydayRule = 'before' | 'after';
 
@@ -29,10 +29,15 @@ function isNonWorking(d: IsoDate, region: string): boolean {
   return weekday === 0 || weekday === 6 || isHoliday(d, region);
 }
 
+/**
+ * Fecha de cobro del mes `ym`: un día ≥ 28 cae en el mes natural anterior, que es cuando `ym` empieza.
+ * La regla de festivos se aplica después y no cambia el mes al que pertenece el cobro.
+ */
 export function paydayDate(ym: YearMonth, day: number, rule: PaydayRule = 'before', region = 'ES-MD'): IsoDate {
-  const [y, m] = ym.split('-').map(Number);
+  const base = day >= CYCLE_START_DAY ? addMonths(ym, -1) : ym;
+  const [y, m] = base.split('-').map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  let d: IsoDate = `${ym}-${String(Math.min(day, last)).padStart(2, '0')}`;
+  let d: IsoDate = `${base}-${String(Math.min(day, last)).padStart(2, '0')}`;
   const step = rule === 'before' ? -1 : 1;
   for (let i = 0; i < 15 && isNonWorking(d, region); i++) d = addDays(d, step);
   return d;

@@ -21,9 +21,9 @@ beforeEach(async () => {
 
 describe('runDaily', () => {
   it('el mes cambia a medianoche de Madrid, no de UTC', async () => {
-    const before = await runDaily(db, new Date('2026-10-31T22:30:00Z'), deps()); // 23:30 del 31 en Madrid
+    const before = await runDaily(db, new Date('2026-10-27T22:30:00Z'), deps()); // 23:30 del 27 en Madrid
     expect(before).toMatchObject({ users: 1, monthsCreated: 0, monthsClosed: 0 });
-    const after = await runDaily(db, new Date('2026-10-31T23:30:00Z'), deps());   // 00:30 del 1 de noviembre
+    const after = await runDaily(db, new Date('2026-10-27T23:30:00Z'), deps());   // 00:30 del 28: empieza noviembre
     expect(after).toMatchObject({ users: 1, monthsCreated: 1, monthsClosed: 1, errors: 0 });
     expect((await findMonth(db, 'u1', '2026-10'))!.status).toBe('closed');
     expect((await findMonth(db, 'u1', '2026-11'))!.status).toBe('open');

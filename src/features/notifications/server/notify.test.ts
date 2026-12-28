@@ -87,21 +87,21 @@ describe('notifyUser', () => {
 
 describe('notifyUser en el cambio de mes', () => {
   const runOn = (today: string, ym: string) => notifyUser(db, user, today, ym, { region: 'ES-MD', baseUrl: 'https://k.test', senders: senders as unknown as Senders });
-  it('cobro el último día del mes: el recordatorio del día 1 sale aunque el mes ya esté cerrado', async () => {
-    await db.update(s.recurringItems).set({ paydayDay: 30 }).where(eq(s.recurringItems.id, f.items.nomina));
+  it('cobro el último día del mes: el recordatorio del día 28 sale aunque el mes ya esté cerrado', async () => {
+    await db.update(s.recurringItems).set({ paydayDay: 27 }).where(eq(s.recurringItems.id, f.items.nomina));
     await ensureMonth(db, f.userId, '2026-11');
     await rollMonth(db, f.userId, '2026-12');
     const [nov] = await db.select().from(s.months).where(eq(s.months.yearMonth, '2026-11'));
     expect(nov.status).toBe('closed');
-    expect(await runOn('2026-12-01', '2026-12')).toEqual({ sent: 1, skipped: 0, failed: 0 });
+    expect(await runOn('2026-11-28', '2026-12')).toEqual({ sent: 1, skipped: 0, failed: 0 });
     expect((await db.select().from(s.notificationsLog))[0].refKey).toBe(`payday:${f.items.nomina}:2026-11:2`);
     expect(senders.email.mock.calls[0][1].subject).toBe('Nómina sigue pendiente');
   });
   it('regla «después» que pasa el cobro al mes siguiente: el intento 1 sale el día desplazado', async () => {
-    await db.update(s.recurringItems).set({ paydayDay: 31, paydayRule: 'after' }).where(eq(s.recurringItems.id, f.items.nomina));
-    await ensureMonth(db, f.userId, '2026-10');   // 31/10/2026 es sábado; 1/11 domingo y 2/11 festivo sustituto → martes 3/11
-    await rollMonth(db, f.userId, '2026-11');
-    expect(await runOn('2026-11-03', '2026-11')).toEqual({ sent: 1, skipped: 0, failed: 0 });
-    expect((await db.select().from(s.notificationsLog))[0].refKey).toBe(`payday:${f.items.nomina}:2026-10:1`);
+    await db.update(s.recurringItems).set({ paydayRule: 'after' }).where(eq(s.recurringItems.id, f.items.nomina));
+    // día 27: el 27/12/2026 es domingo → lunes 28, ya en el mes de enero
+    await rollMonth(db, f.userId, '2027-01');
+    expect(await runOn('2026-12-28', '2027-01')).toEqual({ sent: 1, skipped: 0, failed: 0 });
+    expect((await db.select().from(s.notificationsLog))[0].refKey).toBe(`payday:${f.items.nomina}:2026-12:1`);
   });
 });

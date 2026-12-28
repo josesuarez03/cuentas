@@ -21,10 +21,10 @@ export async function notifyUser(db: Db, user: { id: string; email: string }, to
   const result = { sent: 0, skipped: 0, failed: 0 };
   const prefs = await getPreferences(db, user.id);
   if (!prefs.emailNotifications && !prefs.pushNotifications) return result;
-  // Mes anterior aunque ya esté cerrado (rollMonth lo cierra el día 1): cobros del último día del mes
-  // (intento 2 el día 1) y cobros desplazados al mes siguiente por la regla «después» (intento 1).
-  // No cubierto: regla «antes» que adelanta el cobro 2 o más días al mes anterior (p. ej. día 1 → 30/11 el
-  // mes aún no existe); el aviso de ese caso no se envía.
+  // Mes anterior aunque ya esté cerrado (rollMonth lo cierra el día 28): cobros del último día del mes
+  // (intento 2 el día 28) y cobros desplazados al mes siguiente por la regla «después» (intento 1).
+  // No cubierto: cobro que cae antes de que empiece su mes (p. ej. día 28 → 27/11 para diciembre, que
+  // aún no existe); el aviso de ese caso no se envía.
   const candidates = [
     ...await pendingPaydays(db, user.id, addMonths(ym, -1), opts.region, { includeClosed: true }),
     ...await pendingPaydays(db, user.id, ym, opts.region),

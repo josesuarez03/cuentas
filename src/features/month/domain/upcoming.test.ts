@@ -48,9 +48,9 @@ describe('upcomingFor', () => {
 });
 
 describe('monthStartsWithin', () => {
-  it('el día 1 del mes está a ≤ N días', () => {
+  it('el inicio del mes (día 28) está a ≤ N días', () => {
     const now = new Date('2026-10-30T12:00:00Z');
-    expect(monthStartsWithin('2026-12', 60, now)).toBe(true);   // 1 dic: 32 días
-    expect(monthStartsWithin('2027-01', 60, now)).toBe(false);  // 1 ene: 63 días
+    expect(monthStartsWithin('2027-01', 60, now)).toBe(true);   // 28 dic: 59 días
+    expect(monthStartsWithin('2027-02', 60, now)).toBe(false);  // 28 ene: 90 días
   });
 });

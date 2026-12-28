@@ -25,7 +25,7 @@ export function upcomingFor(
   return { yearMonth: ym, items: rows, totalCents: rows.reduce((acc, r) => acc + r.signedCents, 0) };
 }
 
-/** ¿El día 1 de `ym` queda a ≤ `days` días de `now`? Decide si se avisa de cargos de dentro de dos meses. */
+/** ¿El inicio de `ym` queda a ≤ `days` días de `now`? Decide si se avisa de cargos de dentro de dos meses. */
 export function monthStartsWithin(ym: YearMonth, days: number, now: Date = new Date()): boolean {
   return startOfMonth(ym).getTime() - now.getTime() <= days * 86_400_000;
 }

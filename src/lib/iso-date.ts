@@ -25,6 +25,26 @@ export function daysBetween(from: IsoDate, to: IsoDate): number {
   return Math.round((toUtc(to) - toUtc(from)) / DAY_MS);
 }
 
+function offsetMinutes(at: Date, timeZone: string): number {
+  const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' })
+    .formatToParts(at).find((p) => p.type === 'timeZoneName')!.value; // 'GMT+01:00' o 'GMT'
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+}
+
+/** Instante en que empieza el día `d` en `timeZone` (dos pasadas por si el cambio de hora cae cerca). */
+export function startOfDay(d: IsoDate, timeZone = 'Europe/Madrid'): Date {
+  const utc = toUtc(d);
+  const guess = utc - offsetMinutes(new Date(utc), timeZone) * 60_000;
+  return new Date(utc - offsetMinutes(new Date(guess), timeZone) * 60_000);
+}
+
+/** `'5 feb'` */
+export function formatShortIso(d: IsoDate): string {
+  return new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short' })
+    .format(new Date(toUtc(d))).replace('.', '');
+}
+
 /** `'jueves 24'` */
 export function formatIsoWeekdayDay(d: IsoDate): string {
   return new Intl.DateTimeFormat('es-ES', {
