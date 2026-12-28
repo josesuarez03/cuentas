@@ -39,11 +39,11 @@ ALTER TABLE "entries" ADD CONSTRAINT "entries_loan_id_loans_id_fk" FOREIGN KEY (
 ALTER TABLE "entries" ADD CONSTRAINT "entries_card_installment" UNIQUE("card_installment_id");--> statement-breakpoint
 -- Relleno de datos (a mano). Solo se toca lo que casa sin duda; el resto queda a NULL.
 UPDATE "bank_accounts" SET "charge_day" = 5 WHERE "type" = 'credit_card';--> statement-breakpoint
--- Cuenta de cargo: la corriente del mismo usuario y banco, si solo hay una.
+-- Cuenta de cargo: la corriente del mismo usuario y banco, si solo hay una. Un banco en blanco no casa.
 UPDATE "bank_accounts" AS card SET "payment_account_id" = own."id"
 FROM (
 	SELECT "user_id", lower(trim("bank")) AS "bank", (array_agg("id"))[1] AS "id"
-	FROM "bank_accounts" WHERE "type" = 'checking'
+	FROM "bank_accounts" WHERE "type" = 'checking' AND trim("bank") <> ''
 	GROUP BY "user_id", lower(trim("bank")) HAVING count(*) = 1
 ) AS own
 WHERE card."type" = 'credit_card' AND card."user_id" = own."user_id" AND lower(trim(card."bank")) = own."bank";--> statement-breakpoint

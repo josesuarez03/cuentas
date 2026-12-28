@@ -125,7 +125,9 @@ it('la migración 0003 rellena tarjetas y préstamos solo cuando la pareja es in
     (${ing2}, 'u1', 'ING 2', 'ING', 'checking'),
     (${savingsN26}, 'u1', 'N26 ahorro', 'N26', 'savings'),
     (${cardN26}, 'u1', 'N26 tarjeta', 'N26', 'credit_card'),
-    (${id(20)}, 'u2', 'N26 de Ana', 'N26', 'checking')`);
+    (${id(20)}, 'u2', 'N26 de Ana', 'N26', 'checking'),
+    (${id(21)}, 'u1', 'Sin banco', '', 'checking'),
+    (${id(22)}, 'u1', 'Tarjeta sin banco', ' ', 'credit_card')`);
   await db.execute(sql`insert into categories (id, user_id, name, kind) values (${category}, 'u1', 'Préstamos', 'expense')`);
   await db.execute(sql`insert into months (id, user_id, year_month) values
     (${lentMonth}, 'u1', '2026-10'), (${repaidMonth}, 'u1', '2026-11')`);
@@ -160,6 +162,8 @@ it('la migración 0003 rellena tarjetas y préstamos solo cuando la pareja es in
   expect(account(cardBbva)).toMatchObject({ chargeDay: 5, paymentAccountId: checkingBbva });
   expect(account(cardIng)).toMatchObject({ chargeDay: 5, paymentAccountId: null });
   expect(account(cardN26)).toMatchObject({ chargeDay: 5, paymentAccountId: null });
+  // Banco en blanco es banco desconocido: no casa con otro en blanco.
+  expect(account(id(22))).toMatchObject({ chargeDay: 5, paymentAccountId: null });
   expect(account(checkingBbva)).toMatchObject({ chargeDay: null, paymentAccountId: null });
 
   const rows = await db.select().from(s.entries).orderBy(s.entries.id);
