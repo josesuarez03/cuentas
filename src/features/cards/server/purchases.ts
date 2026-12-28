@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { assertAmount, ClosedMonthError, NotFoundError } from '@/features/month/server/entries';
@@ -73,11 +73,17 @@ async function insertInstallments(
     .where(and(eq(s.months.userId, userId), inArray(s.months.yearMonth, schedule.map(monthOfCharge))));
   const statusOf = new Map(existing.map((m) => [m.yearMonth, m.status]));
 
-  const [first] = schedule;
-  if (schedule.length === 1 && statusOf.get(monthOfCharge(first)) === 'closed') {
-    throw new ClosedMonthError(`${formatMonthName(monthOfCharge(first))} está cerrado. Cambia la fecha o reabre el mes.`);
-  }
   const current = currentYearMonth(now);
+  if (schedule.length === 1) {
+    const ym = monthOfCharge(schedule[0]);
+    const status = statusOf.get(ym);
+    if (status === 'closed') {
+      throw new ClosedMonthError(`${formatMonthName(ym)} está cerrado. Cambia la fecha o reabre el mes.`);
+    }
+    if (status === undefined && ym < current) {
+      throw new RangeError(`${formatMonthName(ym)} no está en Kuadrix. Cambia la fecha.`);
+    }
+  }
   await db.insert(s.cardInstallments).values(schedule.map((i) => {
     const ym = monthOfCharge(i);
     const status = statusOf.get(ym);
@@ -99,7 +105,7 @@ export async function createPurchase(db: Db, userId: string, input: PurchaseInpu
   });
 }
 
-/** La compra con sus cuotas y el estado del mes de cada una (`null` si aún no tiene partida). */
+/** La compra con sus cuotas y el estado del mes en que se cobra cada una (`null` si ese mes no existe). */
 export async function findPurchase(db: Db, userId: string, purchaseId: string) {
   const [purchase] = await db.select().from(s.cardPurchases)
     .where(and(eq(s.cardPurchases.id, purchaseId), eq(s.cardPurchases.userId, userId)));
@@ -113,8 +119,10 @@ export async function findPurchase(db: Db, userId: string, purchaseId: string) {
     monthStatus: s.months.status,
   })
     .from(s.cardInstallments)
-    .leftJoin(s.entries, eq(s.entries.cardInstallmentId, s.cardInstallments.id))
-    .leftJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .leftJoin(s.months, and(
+      eq(s.months.userId, userId),
+      eq(s.months.yearMonth, sql`to_char(${s.cardInstallments.chargeOn}, 'YYYY-MM')`),
+    ))
     .where(eq(s.cardInstallments.purchaseId, purchaseId))
     .orderBy(asc(s.cardInstallments.number));
   return { purchase, installments };
@@ -123,8 +131,9 @@ export async function findPurchase(db: Db, userId: string, purchaseId: string) {
 type InstallmentRow = Awaited<ReturnType<typeof findPurchase>>['installments'][number];
 
 export const isCharged = (i: InstallmentRow, now: Date) => i.assumedPaid || i.chargeOn <= todayIso(now);
-/** Pertenece a un mes cerrado: no se cambia ni se borra. */
-const isSettled = (i: InstallmentRow) => i.assumedPaid || i.monthStatus === 'closed';
+const inClosedMonth = (i: InstallmentRow) => i.monthStatus === 'closed';
+/** Ya no se puede cambiar su importe. */
+const isSettled = (i: InstallmentRow) => i.assumedPaid || inClosedMonth(i);
 
 async function deleteInstallments(db: Db, installments: InstallmentRow[]) {
   if (installments.length === 0) return;
@@ -193,8 +202,8 @@ export async function deletePurchase(db: Db, userId: string, purchaseId: string)
   return db.transaction(async (tx) => {
     await lockUser(tx, userId);
     const { installments } = await findPurchase(tx, userId, purchaseId);
-    await deleteInstallments(tx, installments.filter((i) => !isSettled(i)));
-    const keptPaid = installments.some(isSettled);
+    await deleteInstallments(tx, installments.filter((i) => !inClosedMonth(i)));
+    const keptPaid = installments.some(inClosedMonth);
     if (keptPaid) {
       await tx.update(s.cardPurchases).set({ cancelledAt: new Date() }).where(eq(s.cardPurchases.id, purchaseId));
     } else {

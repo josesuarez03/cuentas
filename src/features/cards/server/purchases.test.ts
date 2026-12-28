@@ -87,6 +87,12 @@ describe('createPurchase', () => {
     expect(await cardEntries()).toEqual([['2027-01', 'Cena', 2, 2000]]);
   });
 
+  it('pago completo en un mes pasado que no existe: se rechaza y no guarda nada', async () => {
+    await expect(create(dinner({ purchaseDate: '2026-11-02' })))
+      .rejects.toThrow(new RangeError('Noviembre 2026 no está en Kuadrix. Cambia la fecha.'));
+    expect(await purchases()).toEqual([]);
+  });
+
   it('las cuotas de meses pasados que no existen se dan por pagadas', async () => {
     await create(shoes({ purchaseDate: '2026-11-02' }));
     expect((await installments()).map((i) => i.assumedPaid)).toEqual([true, true, false]);
@@ -191,6 +197,14 @@ describe('updatePurchase', () => {
     expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 5000]]);
   });
 
+  it('no pasa a un pago completo de un mes que no existe', async () => {
+    const id = await create(shoes());
+    await expect(updatePurchase(db, f.userId, id, shoes({ purchaseDate: '2026-11-02', installments: 1 }), now))
+      .rejects.toThrow(new RangeError('Noviembre 2026 no está en Kuadrix. Cambia la fecha.'));
+    expect((await purchases())[0]).toMatchObject({ purchaseDate: '2027-01-10', installmentsTotal: 3 });
+    expect(await installments()).toHaveLength(3);
+  });
+
   it('no toca compras de otro usuario', async () => {
     const other = await createFixture(db, 'u2');
     const id = await create(dinner());
@@ -269,6 +283,23 @@ describe('deletePurchase', () => {
     expect(await deletePurchase(db, f.userId, id)).toEqual({ keptPaid: true });
     expect((await installments()).map((i) => i.number)).toEqual([1]);
     expect(await cardEntries()).toEqual([]);
+  });
+
+  it('si las cobradas son de meses que nunca existieron, lo borra todo', async () => {
+    const id = await create(shoes({ purchaseDate: '2026-11-02' }));
+    expect((await installments()).map((i) => i.assumedPaid)).toEqual([true, true, false]);
+    expect(await deletePurchase(db, f.userId, id)).toEqual({ keptPaid: false });
+    expect(await purchases()).toEqual([]);
+    expect(await installments()).toEqual([]);
+    expect(await cardEntries()).toEqual([]);
+  });
+
+  it('de las dadas por pagadas solo conserva las de un mes cerrado que existe', async () => {
+    await close('2026-12');
+    const id = await create(shoes({ purchaseDate: '2026-11-02' }));
+    expect(await deletePurchase(db, f.userId, id)).toEqual({ keptPaid: true });
+    expect((await installments()).map((i) => i.chargeOn)).toEqual(['2026-12-05']);
+    expect((await purchases())[0].cancelledAt).toBeInstanceOf(Date);
   });
 
   it('no borra compras de otro usuario', async () => {

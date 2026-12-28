@@ -52,7 +52,8 @@ async function assertNotMovedToCard(db: Db, userId: string, accountId: string) {
 
 /** Al cambiar de cuenta, una suscripción toma el día de cobro de su tarjeta nueva o se queda sin él. */
 async function paysOnAfterMove(db: Db, userId: string, entry: EntryRow, yearMonth: YearMonth, accountId: string) {
-  if (entry.kind !== 'expense' || !entry.recurringItemId || accountId === entry.accountId) return entry.paysOn;
+  const isSubscription = entry.kind === 'expense' && entry.recurringItemId !== null && entry.installmentNumber === null;
+  if (!isSubscription || accountId === entry.accountId) return entry.paysOn;
   const chargeDay = (await cardChargeDays(db, userId)).get(accountId);
   return chargeDay === undefined ? null : subscriptionPaysOn(yearMonth, chargeDay, todayIso(entry.createdAt));
 }

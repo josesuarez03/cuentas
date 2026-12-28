@@ -43,11 +43,12 @@ export async function lockUser(db: Db, userId: string): Promise<void> {
   await db.select({ id: s.user.id }).from(s.user).where(eq(s.user.id, userId)).for('no key update');
 }
 
-/** A los gastos con tarjeta les pone el día en que se cargan. */
+/** A las suscripciones con tarjeta les pone el día en que se cargan; las recurrentes a cuotas no lo llevan. */
 async function withPaysOn(db: Db, userId: string, generated: GeneratedEntry[], ym: YearMonth, now: Date) {
   const chargeDays = await cardChargeDays(db, userId);
   return generated.map((entry) => {
-    const chargeDay = entry.kind === 'expense' ? chargeDays.get(entry.accountId) : undefined;
+    const isSubscription = entry.kind === 'expense' && entry.installmentNumber === null;
+    const chargeDay = isSubscription ? chargeDays.get(entry.accountId) : undefined;
     return { ...entry, paysOn: chargeDay === undefined ? null : subscriptionPaysOn(ym, chargeDay, todayIso(now)) };
   });
 }

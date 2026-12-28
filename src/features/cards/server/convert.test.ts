@@ -51,6 +51,14 @@ describe('convertEntryToPurchase', () => {
     expect(await purchases()).toEqual([]);
   });
 
+  it('si el cobro cae en un mes que no existe, la partida sigue', async () => {
+    const id = await addDinner();
+    await expect(convert(id, { purchaseDate: '2026-11-02' }))
+      .rejects.toThrow(new RangeError('Noviembre 2026 no está en Kuadrix. Cambia la fecha.'));
+    expect((await named('Cena')).map((e) => e.id)).toEqual([id]);
+    expect(await purchases()).toEqual([]);
+  });
+
   it('solo acepta gastos puntuales', async () => {
     await lendMoney(db, f.userId, { yearMonth: '2027-01', person: 'Juan', amountCents: 2000, accountId: f.accounts.principal, note: null });
     await createPurchase(db, f.userId, input({ name: 'Libro' }), now);
