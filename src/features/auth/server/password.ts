@@ -12,6 +12,34 @@ export async function findUserId(db: Db, email: string): Promise<string | null> 
   return row?.id ?? null;
 }
 
+/** Un turno por cuenta, hasta el final de la transacción. */
+async function lockPassword(tx: Db, email: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`auth_password:${email}`}))`);
+}
+
+export async function passwordHashOf(db: Db, email: string): Promise<string | null> {
+  const [row] = await db.select({ password: s.account.password }).from(s.account)
+    .innerJoin(s.user, eq(s.user.id, s.account.userId))
+    .where(and(eq(sql`lower(${s.user.email})`, normalizeEmail(email)), eq(s.account.providerId, 'credential')))
+    .limit(1);
+  return row?.password ?? null;
+}
+
+/**
+ * Better Auth comprueba la contraseña y crea la sesión en pasos sueltos: si entre medias se cambia, el borrado de
+ * sesiones de `setPasswordFor` no ve la nueva. Aquí se borra si la contraseña ya no es la de `hash`. El turno hace
+ * esperar a un cambio que ya ha borrado pero aún no se ha confirmado.
+ */
+export async function keepSessionIfUnchanged(db: Db, input: { email: string; hash: string | null; token: string }): Promise<boolean> {
+  const email = normalizeEmail(input.email);
+  return db.transaction(async (tx) => {
+    await lockPassword(tx, email);
+    if (input.hash && (await passwordHashOf(tx, email)) === input.hash) return true;
+    await tx.delete(s.session).where(eq(s.session.token, input.token));
+    return false;
+  });
+}
+
 /**
  * Pone o sustituye la contraseña y cierra todas las sesiones. Con `name`, crea la cuenta si falta; sin él, falla.
  * Quien llama ya ha comprobado la lista de emails y el código.
@@ -25,7 +53,7 @@ export async function setPasswordFor(
   return db.transaction(async (tx) => {
     // De uno en uno: dos códigos válidos a la vez chocarían al crear la cuenta o, como `account` no tiene clave única
     // por proveedor, podrían dejar dos credenciales.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`auth_password:${email}`}))`);
+    await lockPassword(tx, email);
     const now = new Date();
     let userId = await findUserId(tx, email);
     if (userId) {

@@ -12,6 +12,7 @@ const h = vi.hoisted(() => {
   return {
     device: 'movil-a',
     ip: '203.0.113.7',
+    setCookie: vi.fn(),
     sendEmail: vi.fn<(to: string, msg: EmailMessage) => Promise<boolean>>(),
   };
 });
@@ -19,7 +20,10 @@ vi.mock('@/db', async () => ({ db: await (await import('@/test/db')).createTestD
 vi.mock('@/features/notifications/server/email', () => ({ sendEmail: h.sendEmail }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-vercel-forwarded-for': h.ip, 'x-forwarded-for': h.ip, 'user-agent': 'prueba' }),
-  cookies: async () => ({ get: () => ({ value: h.device }), set: () => {} }),
+  cookies: async () => {
+    const value = h.device; // el de la llamada, para poder lanzar dos dispositivos a la vez
+    return { get: () => ({ value }), set: h.setCookie };
+  },
 }));
 
 const { db } = await import('@/db');
@@ -38,6 +42,8 @@ const BAD_LOGIN = { ok: false, error: 'El email o la contraseña no son correcto
 const LOCKED = { ok: false, error: 'Demasiados intentos. Prueba en 15 minutos o cambia la contraseña.' };
 const BAD_PASSWORD = { ok: false, error: 'La contraseña debe tener entre 10 y 128 caracteres.' };
 const SEND_FAILED = { ok: false, error: 'No hemos podido enviar el código. Inténtalo de nuevo.' };
+const CHANGED = { ok: false, error: 'La contraseña se ha cambiado a la vez desde otro dispositivo. Entra con la última que pusiste.' };
+const BAD_CODE = { ok: false, error: 'Escribe las 6 cifras del código.' };
 const DEAD = { ok: false, error: 'Este código ya no vale. Pide otro.' };
 
 const output = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'log')];
@@ -48,6 +54,7 @@ beforeEach(async () => {
   vi.stubEnv('ALLOWED_EMAILS', `${EMAIL},luis@e2e.test`);
   for (const o of output) o.mockReset().mockImplementation(() => {});
   h.device = 'movil-a';
+  h.setCookie.mockReset();
   h.sendEmail.mockReset().mockResolvedValue(true);
   await db.delete(s.user);
   await db.delete(s.authCodes);
@@ -74,6 +81,19 @@ async function googleUser() {
   await db.insert(s.account).values({ id: 'g1', accountId: 'google-1', providerId: 'google', userId: 'ana' });
   await db.insert(s.bankAccounts).values({ userId: 'ana', name: 'Nómina', bank: 'Banco', type: 'checking' });
 }
+/** Cambia la contraseña justo después de que Better Auth compruebe la antigua y antes de que cree la sesión. */
+async function changeDuringNextSignIn(password: string) {
+  const hasher = (await auth.$context).password;
+  const verify = hasher.verify;
+  vi.spyOn(hasher, 'verify').mockImplementationOnce(async (data) => {
+    const ok = await verify(data);
+    await setPasswordFor(db, { email: EMAIL, password });
+    return ok;
+  });
+}
+const sessionCookieCleared = () => h.setCookie.mock.calls.some(
+  ([name, value, options]) => name === 'better-auth.session_token' && value === '' && options.maxAge === 0,
+);
 /** Deja sin servicio una tabla para provocar un error real de base de datos. */
 async function without(table: string, run: () => Promise<void>) {
   await db.execute(`alter table "${table}" rename to "${table}_fuera"`);
@@ -160,6 +180,43 @@ describe('crear cuenta', () => {
     expect(results).toContainEqual(DEAD);
     expect(await db.select().from(s.user)).toHaveLength(1);
     expect(await credentials()).toHaveLength(1);
+  });
+
+  it('dos dispositivos a la vez, cada uno con su código → un usuario, una credencial y una sesión', async () => {
+    const input = { mode: 'signup' as const, email: EMAIL, name: 'Ana' };
+    const codeA = await askCode();
+    h.device = 'movil-b';
+    const codeB = await askCode();
+    h.device = 'movil-a';
+    const a = completeCodeAction({ ...input, code: codeA, password: PASSWORD });
+    h.device = 'movil-b';
+    const b = completeCodeAction({ ...input, code: codeB, password: OTHER });
+    const results = await Promise.all([a, b]);
+    expect(results).toContainEqual({ ok: true });
+    for (const result of results) expect([{ ok: true }, CHANGED]).toContainEqual(result);
+    expect((await db.select().from(s.authCodes)).filter((c) => c.usedAt)).toHaveLength(2);
+    expect(await db.select().from(s.user)).toHaveLength(1);
+    expect(await credentials()).toHaveLength(1);
+    expect(await db.select().from(s.session)).toHaveLength(1);
+  });
+
+  it('si otro dispositivo cambia la contraseña mientras entra, lo dice y no deja sesión', async () => {
+    const code = await askCode();
+    await changeDuringNextSignIn(OTHER);
+    expect(await completeCodeAction({ mode: 'signup', email: EMAIL, name: 'Ana', code, password: PASSWORD })).toEqual(CHANGED);
+    expect(await db.select().from(s.session)).toEqual([]);
+    expect(await db.select().from(s.authDevices)).toEqual([]);
+    expect(sessionCookieCleared()).toBe(true);
+  });
+
+  it('un código que no son 6 cifras no gasta intentos; los espacios no cuentan', async () => {
+    const code = await askCode();
+    const input = { mode: 'signup' as const, email: EMAIL, name: 'Ana', password: PASSWORD };
+    for (const bad of ['', '   ', code.slice(1), `${code}0`, 'abcdef', '１２３４５６']) {
+      expect(await completeCodeAction({ ...input, code: bad }), bad).toEqual(BAD_CODE);
+    }
+    expect(await db.select().from(s.authCodes)).toMatchObject([{ attempts: 0, usedAt: null }]);
+    expect(await completeCodeAction({ ...input, code: ` ${code.slice(0, 3)}\u00a0${code.slice(3)}\n` })).toEqual({ ok: true });
   });
 
   it('si la escritura falla, el código sigue valiendo', async () => {
@@ -297,6 +354,20 @@ describe('loginAction', () => {
     expect(await db.select().from(s.authFailures)).toHaveLength(1);
     expect(await db.select().from(s.authDevices)).toHaveLength(1);
     expect(await db.select().from(s.session)).toHaveLength(1);
+  });
+  it('un inicio con la contraseña antigua no sobrevive al cambio', async () => {
+    await setPasswordFor(db, { email: EMAIL, name: 'Ana', password: PASSWORD });
+    await changeDuringNextSignIn(OTHER);
+    expect(await loginAction({ email: EMAIL, password: PASSWORD })).toEqual(BAD_LOGIN);
+    expect(await db.select().from(s.session)).toEqual([]);
+    expect(await db.select().from(s.authDevices)).toEqual([]);
+    expect(await db.select().from(s.authFailures)).toHaveLength(1);
+    expect(sessionCookieCleared()).toBe(true);
+  });
+  it('un inicio normal no borra la cookie de sesión', async () => {
+    await setPasswordFor(db, { email: EMAIL, name: 'Ana', password: PASSWORD });
+    expect(await loginAction({ email: EMAIL, password: PASSWORD })).toEqual({ ok: true });
+    expect(sessionCookieCleared()).toBe(false);
   });
   it('un error de base de datos no se presenta como contraseña incorrecta', async () => {
     await setPasswordFor(db, { email: EMAIL, name: 'Ana', password: PASSWORD });

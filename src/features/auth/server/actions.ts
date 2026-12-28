@@ -1,21 +1,22 @@
 'use server';
 
 import { isAPIError } from 'better-auth/api';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { db } from '@/db';
 import { sendEmail } from '@/features/notifications/server/email';
 import { isAllowedEmail } from '../allowlist';
 import { auth } from '../auth';
 import { codeEmail } from '../domain/code-email';
 import {
-  type AuthFailure, completeCodeSchema, isValidName, isValidPassword, loginSchema, NAME_ERROR, PASSWORD_ERROR, requestCodeSchema,
+  type AuthFailure, CODE_ERROR, completeCodeSchema, isValidCode, isValidName, isValidPassword, loginSchema, NAME_ERROR, PASSWORD_ERROR,
+  requestCodeSchema,
 } from '../domain/credentials';
 import { getClient } from './client-context';
 import { checkCode, CODE_TTL_MS, discardCode, issueCode } from './codes';
 import { rememberDevice } from './devices';
 import { claimLoginAttempt, clearFailures } from './failures';
 import type { Client } from './hash';
-import { findUserId, setPasswordFor } from './password';
+import { findUserId, keepSessionIfUnchanged, passwordHashOf, setPasswordFor } from './password';
 
 const HOUR_MS = 3_600_000;
 
@@ -34,17 +35,41 @@ function logError(what: string, error: unknown): void {
 const BAD_CREDENTIALS = ['INVALID_EMAIL_OR_PASSWORD', 'PASSWORD_TOO_LONG'];
 const isBadCredentials = (error: unknown) => isAPIError(error) && BAD_CREDENTIALS.includes(error.body?.code ?? '');
 
-/** Better Auth comprueba la contraseña, crea la sesión y escribe su cookie. */
-async function signIn(email: string, password: string, client: Client): Promise<void> {
+async function clearSessionCookie(): Promise<void> {
+  const { name, attributes } = (await auth.$context).authCookies.sessionToken;
+  const { path, domain, secure, httpOnly } = attributes;
+  (await cookies()).set(name, '', { path, domain, secure, httpOnly, sameSite: 'lax', maxAge: 0 });
+}
+
+/**
+ * Better Auth comprueba la contraseña, crea la sesión y escribe su cookie. Devuelve false si la contraseña no vale,
+ * también si la han cambiado mientras tanto.
+ */
+async function signIn(email: string, password: string, client: Client): Promise<boolean> {
+  const hash = await passwordHashOf(db, email);
   const requestHeaders = new Headers(await headers());
   requestHeaders.delete('x-forwarded-for'); // si no, guardaría la IP en claro en la sesión
-  const { user } = await auth.api.signInEmail({ body: { email, password }, headers: requestHeaders });
+  let session;
   try {
-    await rememberDevice(db, user.id, client.deviceId);
+    session = await auth.api.signInEmail({ body: { email, password }, headers: requestHeaders });
+  } catch (error) {
+    if (isBadCredentials(error)) return false;
+    throw error;
+  }
+  let kept = false;
+  try {
+    kept = await keepSessionIfUnchanged(db, { email, hash, token: session.token });
+  } finally {
+    if (!kept) await clearSessionCookie(); // también si no se ha podido comprobar
+  }
+  if (!kept) return false;
+  try {
+    await rememberDevice(db, session.user.id, client.deviceId);
     await clearFailures(db, email, client.deviceId);
   } catch (error) {
     logError('No se ha podido recordar el dispositivo:', error); // ya ha entrado: no es un fallo para el usuario
   }
+  return true;
 }
 
 export async function requestCodeAction(
@@ -84,6 +109,7 @@ export async function completeCodeAction(
   if (!isAllowedEmail(email)) return noAccess();
   if (mode === 'signup' && !isValidName(name)) return fail(NAME_ERROR);
   if (!isValidPassword(password)) return fail(PASSWORD_ERROR);
+  if (!isValidCode(code)) return fail(CODE_ERROR);
   let client: Client;
   try {
     if (mode === 'reset' && !(await findUserId(db, email))) return noAccount();
@@ -103,8 +129,8 @@ export async function completeCodeAction(
     return fail('No hemos podido guardar la contraseña. Inténtalo de nuevo.');
   }
   try {
-    await signIn(email, password, client);
-    return { ok: true };
+    if (await signIn(email, password, client)) return { ok: true };
+    return fail('La contraseña se ha cambiado a la vez desde otro dispositivo. Entra con la última que pusiste.');
   } catch (error) {
     logError('Error al entrar tras poner la contraseña:', error);
     return fail('La contraseña está guardada, pero no hemos podido entrar. Entra con ella.');
@@ -119,10 +145,9 @@ export async function loginAction(input: { email: string; password: string }): P
   try {
     const client = await getClient();
     if (!(await claimLoginAttempt(db, email, client))) return fail('Demasiados intentos. Prueba en 15 minutos o cambia la contraseña.');
-    await signIn(email, password, client);
-    return { ok: true };
+    if (await signIn(email, password, client)) return { ok: true };
+    return fail('El email o la contraseña no son correctos.');
   } catch (error) {
-    if (isBadCredentials(error)) return fail('El email o la contraseña no son correctos.');
     logError('Error al entrar:', error);
     return fail('No hemos podido entrar. Inténtalo de nuevo.');
   }
