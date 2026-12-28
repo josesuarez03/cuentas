@@ -188,7 +188,7 @@ restoreEntry(db, userId, snapshot: DeletedEntry): Promise<void>
 ```
 Acciones: `updateEntryAction(entryId, patch)`, `deleteEntryAction(entryId, scope): Promise<{ ok: true; deleted: DeletedEntry | null } | { ok: false; error: string }>`, `restoreEntryAction(snapshot)`.
 
-- [ ] **Step 1: Pruebas que fallan (editar)**
+- [x] **Step 1: Pruebas que fallan (editar)**
   - Puntual: cambia los cuatro campos.
   - Recurrente: nombre, categoría y cuenta cambian también en `recurringItems`; su `amountCents` no, y el mes generado después hereda el importe nuevo.
   - Con `2027-01` y `2027-02` abiertos y Gym a 3000 en ambos: ponerlo a 3500 en enero deja febrero en 3500; si febrero ya estaba en 3200, sigue en 3200.
@@ -197,14 +197,14 @@ Acciones: `updateEntryAction(entryId, patch)`, `deleteEntryAction(entryId, scope
   - `loan_out` pendiente: cambia también `loans.amountCents`; si cambian nombre, categoría o cuenta → `RangeError`. Cobrado, sin `loanId`, o `loan_repayment` → `RangeError('Este préstamo no se puede editar aquí.')`.
   - Categoría de otro tipo → `RangeError`. Mes cerrado → `ClosedMonthError`. Otro usuario o partida ya borrada → `NotFoundError('Partida no encontrada')`.
   - Partida con `cardInstallmentId`, o gasto puntual hacia una cuenta `credit_card` → `RangeError` (lo resuelve la Task 6).
-- [ ] **Step 2: Pruebas que fallan (eliminar y restaurar)**
+- [x] **Step 2: Pruebas que fallan (eliminar y restaurar)**
   - Puntual: la borra y devuelve sus datos; `restoreEntry` la recrea con el mismo `createdAt` y `confirmedAt`. Restaurar con una categoría ajena → `NotFoundError`.
   - Recurrente con `month`: la plantilla sigue activa y el mes siguiente la genera.
   - Recurrente con `following` desde un diciembre reabierto: desaparece de diciembre y enero, queda en noviembre y la plantilla está inactiva.
   - `loan_out`: borra el préstamo; si está cobrado → `RangeError('Elimina antes la devolución.')`. `loan_repayment`: `repaidMonthId` vuelve a `null`.
-- [ ] **Step 3:** `pnpm test edit-entries` → FAIL.
-- [ ] **Step 4:** Implementa, cada operación en una transacción. `lendMoney` y `markLoanRepaid` guardan `loanId`. `updateEntryAmount` se queda hasta la Task 9.
-- [ ] **Step 5:** `pnpm test` → PASS. Commit `feat: editar, eliminar y restaurar partidas del mes`.
+- [x] **Step 3:** `pnpm test edit-entries` → FAIL.
+- [x] **Step 4:** Implementa, cada operación en una transacción. `lendMoney` y `markLoanRepaid` guardan `loanId`. `updateEntryAmount` se queda hasta la Task 9.
+- [x] **Step 5:** `pnpm test` → PASS. Commit `feat: editar, eliminar y restaurar partidas del mes`.
 
 ---
 
