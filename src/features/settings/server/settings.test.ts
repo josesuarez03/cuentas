@@ -19,7 +19,7 @@ describe('getSettings', () => {
     await db.insert(s.recurringItems).values({ userId: f.userId, name: 'Luz', kind: 'expense', categoryId: luz.id, accountId: f.accounts.principal, amountCents: 4500, frequency: 'monthly', startMonth: '2026-10' });
     await createFixture(db, 'u2');
     const v = await getSettings(db, f.userId, '2026-12');
-    expect(v.accounts).toHaveLength(3);
+    expect(v.accounts).toHaveLength(4);
     expect(v.recurring.find((r) => r.name === 'Portátil')).toMatchObject({ currentInstallment: 3, remainingInstallments: 3 });
     expect(v.recurring.find((r) => r.name === 'Luz')!.categoryLabel).toBe('Piso › Luz');
     expect(v.funds[0]).toMatchObject({ name: 'Regalos', balanceCents: 0 });

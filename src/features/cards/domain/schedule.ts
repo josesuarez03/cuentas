@@ -1,0 +1,49 @@
+import { formatShortIso, type IsoDate } from '@/lib/iso-date';
+import { addMonths, formatMonthName, type YearMonth } from '@/lib/year-month';
+
+/** Día de cobro de una tarjeta que no lo tiene guardado. */
+export const DEFAULT_CHARGE_DAY = 5;
+export const MAX_INSTALLMENTS = 120;
+
+export interface ScheduledInstallment { number: number; chargeOn: IsoDate; amountCents: number }
+
+const chargeIn = (ym: YearMonth, chargeDay: number): IsoDate => `${ym}-${String(chargeDay).padStart(2, '0')}`;
+
+/** Primer cobro posterior a la compra: la del propio día de cobro entra en el siguiente. */
+export function chargeOnFor(purchaseDate: IsoDate, chargeDay: number): IsoDate {
+  const ym = purchaseDate.slice(0, 7);
+  const charge = chargeIn(ym, chargeDay);
+  return purchaseDate < charge ? charge : chargeIn(addMonths(ym, 1), chargeDay);
+}
+
+export function splitInstallments(totalCents: number, count: number): number[] {
+  if (!Number.isInteger(count) || count < 1 || count > MAX_INSTALLMENTS) {
+    throw new RangeError(`Las cuotas deben ser entre 1 y ${MAX_INSTALLMENTS}.`);
+  }
+  if (totalCents < count) throw new RangeError('El importe es demasiado pequeño para esas cuotas.');
+  const base = Math.floor(totalCents / count);
+  return Array.from({ length: count }, (_, i) => (i === 0 ? totalCents - base * (count - 1) : base));
+}
+
+export function buildSchedule(p: {
+  purchaseDate: IsoDate; totalCents: number; installments: number; chargeDay: number;
+}): ScheduledInstallment[] {
+  const firstMonth = chargeOnFor(p.purchaseDate, p.chargeDay).slice(0, 7);
+  return splitInstallments(p.totalCents, p.installments).map((amountCents, i) => ({
+    number: i + 1,
+    chargeOn: chargeIn(addMonths(firstMonth, i), p.chargeDay),
+    amountCents,
+  }));
+}
+
+/** `'Se cobra el 5 feb · cuenta en Febrero'` */
+export function describeCharge(chargeOn: IsoDate): string {
+  const [month] = formatMonthName(chargeOn.slice(0, 7)).split(' ');
+  return `Se cobra el ${formatShortIso(chargeOn)} · cuenta en ${month}`;
+}
+
+/** Día en que se carga una suscripción: el cobro de su mes o, si ya había pasado al crearla, el siguiente. */
+export function subscriptionPaysOn(ym: YearMonth, chargeDay: number, createdOn: IsoDate): IsoDate {
+  const own = chargeIn(ym, chargeDay);
+  return createdOn < own ? own : chargeOnFor(createdOn, chargeDay);
+}

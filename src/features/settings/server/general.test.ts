@@ -63,7 +63,7 @@ describe('setDefaultSplit', () => {
     await ensureMonth(db, f.userId, '2026-10');
     await setDefaultSplit(db, f.userId, [{ accountId: f.accounts.trade, percent: 70 }, { accountId: f.accounts.ahorro, percent: 30 }], '2026-10');
     const accounts = (await getSettings(db, f.userId)).accounts;
-    expect(Object.fromEntries(accounts.map((a) => [a.name, a.defaultSavingsPercent]))).toEqual({ 'BBVA ahorro': 30, 'BBVA principal': 0, Trade: 70 });
+    expect(Object.fromEntries(accounts.map((a) => [a.name, a.defaultSavingsPercent]))).toEqual({ 'BBVA ahorro': 30, 'BBVA principal': 0, 'Tarjeta BBVA': 0, Trade: 70 });
     expect((await getMonthView(db, f.userId, '2026-10'))!.split.map((x) => x.percent)).toEqual([70, 30]);
   });
   it('cambia el reparto del mes actual y del preparado, no el de un diciembre reabierto', async () => {

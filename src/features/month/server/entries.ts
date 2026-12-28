@@ -23,11 +23,12 @@ export async function openMonth(db: Db, userId: string, ym: YearMonth) {
 
 export async function updateEntryAmount(db: Db, userId: string, entryId: string, amountCents: number) {
   assertAmount(amountCents);
-  const [row] = await db.select({ status: s.months.status })
+  const [row] = await db.select({ status: s.months.status, cardInstallmentId: s.entries.cardInstallmentId })
     .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
     .where(and(eq(s.entries.id, entryId), eq(s.months.userId, userId)));
   if (!row) throw new NotFoundError('Partida no encontrada');
   if (row.status === 'closed') throw new ClosedMonthError('El mes está cerrado');
+  if (row.cardInstallmentId) throw new RangeError('Las compras con tarjeta no se pueden cambiar aquí.');
   await db.update(s.entries).set({ amountCents }).where(eq(s.entries.id, entryId));
 }
 
@@ -96,9 +97,10 @@ export async function addOneOffEntry(db: Db, userId: string, input: NewOneOffEnt
   const month = await openMonth(db, userId, input.yearMonth);
   const [category] = await db.select({ id: s.categories.id }).from(s.categories)
     .where(and(eq(s.categories.id, input.categoryId), eq(s.categories.userId, userId)));
-  const [account] = await db.select({ id: s.bankAccounts.id }).from(s.bankAccounts)
+  const [account] = await db.select({ type: s.bankAccounts.type }).from(s.bankAccounts)
     .where(and(eq(s.bankAccounts.id, input.accountId), eq(s.bankAccounts.userId, userId)));
   if (!category || !account) throw new NotFoundError('Categoría o cuenta no encontrada');
+  if (account.type === 'credit_card') throw new RangeError('Las tarjetas solo admiten compras.');
 
   const [created] = await db.insert(s.entries).values({
     monthId: month.id,

@@ -1,0 +1,205 @@
+import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm';
+import * as s from '@/db/schema';
+import type { Db } from '@/db/types';
+import { assertAmount, ClosedMonthError, NotFoundError } from '@/features/month/server/entries';
+import { lockUser } from '@/features/month/server/months';
+import { assertRefs } from '@/features/settings/server/templates';
+import { todayIso, type IsoDate } from '@/lib/iso-date';
+import { addMonths, currentYearMonth, formatMonthName, type YearMonth } from '@/lib/year-month';
+import { buildSchedule, DEFAULT_CHARGE_DAY, type ScheduledInstallment } from '../domain/schedule';
+
+export interface PurchaseInput {
+  accountId: string;
+  categoryId: string;
+  name: string;
+  purchaseDate: IsoDate;
+  totalCents: number;
+  installments: number;
+}
+export type InstallmentScope = 'one' | 'following';
+
+/** Día de cobro de cada tarjeta del usuario. Una cuenta que no está no es una tarjeta. */
+export async function cardChargeDays(db: Db, userId: string): Promise<Map<string, number>> {
+  const cards = await db.select({ id: s.bankAccounts.id, chargeDay: s.bankAccounts.chargeDay }).from(s.bankAccounts)
+    .where(and(eq(s.bankAccounts.userId, userId), eq(s.bankAccounts.type, 'credit_card')));
+  return new Map(cards.map((c) => [c.id, c.chargeDay ?? DEFAULT_CHARGE_DAY]));
+}
+
+/** Crea en el mes las partidas de sus cuotas que falten. */
+export async function materializeInstallments(db: Db, userId: string, ym: YearMonth, monthId: string): Promise<void> {
+  const due = await db.select({
+    cardInstallmentId: s.cardInstallments.id,
+    installmentNumber: s.cardInstallments.number,
+    amountCents: s.cardInstallments.amountCents,
+    name: s.cardPurchases.name,
+    categoryId: s.cardPurchases.categoryId,
+    accountId: s.cardPurchases.accountId,
+  })
+    .from(s.cardInstallments).innerJoin(s.cardPurchases, eq(s.cardInstallments.purchaseId, s.cardPurchases.id))
+    .where(and(
+      eq(s.cardPurchases.userId, userId),
+      eq(s.cardInstallments.assumedPaid, false),
+      gte(s.cardInstallments.chargeOn, `${ym}-01`),
+      lt(s.cardInstallments.chargeOn, `${addMonths(ym, 1)}-01`),
+    ));
+  if (due.length === 0) return;
+  await db.insert(s.entries).values(due.map((i) => ({ ...i, monthId, kind: 'expense' as const })))
+    .onConflictDoNothing({ target: s.entries.cardInstallmentId });
+}
+
+async function scheduleFor(db: Db, userId: string, input: PurchaseInput, now: Date): Promise<ScheduledInstallment[]> {
+  assertAmount(input.totalCents);
+  await assertRefs(db, userId, 'expense', input.categoryId, input.accountId);
+  const chargeDay = (await cardChargeDays(db, userId)).get(input.accountId);
+  if (chargeDay === undefined) throw new RangeError('Elige una tarjeta.');
+  if (input.purchaseDate > todayIso(now)) throw new RangeError('La fecha no puede ser futura.');
+  return buildSchedule({ ...input, chargeDay });
+}
+
+const purchaseValues = (input: PurchaseInput) => ({
+  accountId: input.accountId,
+  categoryId: input.categoryId,
+  name: input.name,
+  purchaseDate: input.purchaseDate,
+  installmentsTotal: input.installments,
+});
+
+/** Guarda las cuotas: en los meses abiertos crea su partida; las de meses cerrados o pasados se dan por pagadas. */
+async function insertInstallments(
+  db: Db, userId: string, purchaseId: string, schedule: ScheduledInstallment[], now: Date,
+): Promise<void> {
+  const monthOfCharge = (i: ScheduledInstallment) => i.chargeOn.slice(0, 7);
+  const existing = await db.select().from(s.months)
+    .where(and(eq(s.months.userId, userId), inArray(s.months.yearMonth, schedule.map(monthOfCharge))));
+  const statusOf = new Map(existing.map((m) => [m.yearMonth, m.status]));
+
+  const [first] = schedule;
+  if (schedule.length === 1 && statusOf.get(monthOfCharge(first)) === 'closed') {
+    throw new ClosedMonthError(`${formatMonthName(monthOfCharge(first))} está cerrado. Cambia la fecha o reabre el mes.`);
+  }
+  const current = currentYearMonth(now);
+  await db.insert(s.cardInstallments).values(schedule.map((i) => {
+    const ym = monthOfCharge(i);
+    const status = statusOf.get(ym);
+    return { ...i, purchaseId, assumedPaid: status === 'closed' || (status === undefined && ym < current) };
+  }));
+  for (const month of existing) {
+    if (month.status === 'open') await materializeInstallments(db, userId, month.yearMonth, month.id);
+  }
+}
+
+export async function createPurchase(db: Db, userId: string, input: PurchaseInput, now: Date = new Date()): Promise<string> {
+  return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const schedule = await scheduleFor(tx, userId, input, now);
+    const [purchase] = await tx.insert(s.cardPurchases).values({ userId, ...purchaseValues(input) })
+      .returning({ id: s.cardPurchases.id });
+    await insertInstallments(tx, userId, purchase.id, schedule, now);
+    return purchase.id;
+  });
+}
+
+/** La compra con sus cuotas y el estado del mes de cada una (`null` si aún no tiene partida). */
+export async function findPurchase(db: Db, userId: string, purchaseId: string) {
+  const [purchase] = await db.select().from(s.cardPurchases)
+    .where(and(eq(s.cardPurchases.id, purchaseId), eq(s.cardPurchases.userId, userId)));
+  if (!purchase) throw new NotFoundError('Compra no encontrada');
+  const installments = await db.select({
+    id: s.cardInstallments.id,
+    number: s.cardInstallments.number,
+    chargeOn: s.cardInstallments.chargeOn,
+    amountCents: s.cardInstallments.amountCents,
+    assumedPaid: s.cardInstallments.assumedPaid,
+    monthStatus: s.months.status,
+  })
+    .from(s.cardInstallments)
+    .leftJoin(s.entries, eq(s.entries.cardInstallmentId, s.cardInstallments.id))
+    .leftJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .where(eq(s.cardInstallments.purchaseId, purchaseId))
+    .orderBy(asc(s.cardInstallments.number));
+  return { purchase, installments };
+}
+
+type InstallmentRow = Awaited<ReturnType<typeof findPurchase>>['installments'][number];
+
+export const isCharged = (i: InstallmentRow, now: Date) => i.assumedPaid || i.chargeOn <= todayIso(now);
+/** Pertenece a un mes cerrado: no se cambia ni se borra. */
+const isSettled = (i: InstallmentRow) => i.assumedPaid || i.monthStatus === 'closed';
+
+async function deleteInstallments(db: Db, installments: InstallmentRow[]) {
+  if (installments.length === 0) return;
+  const ids = installments.map((i) => i.id);
+  await db.delete(s.entries).where(inArray(s.entries.cardInstallmentId, ids));
+  await db.delete(s.cardInstallments).where(inArray(s.cardInstallments.id, ids));
+}
+
+export async function updatePurchase(
+  db: Db, userId: string, purchaseId: string, input: PurchaseInput, now: Date = new Date(),
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const { purchase, installments } = await findPurchase(tx, userId, purchaseId);
+    const reschedules = input.accountId !== purchase.accountId
+      || input.purchaseDate !== purchase.purchaseDate
+      || input.installments !== purchase.installmentsTotal
+      || input.totalCents !== installments.reduce((acc, i) => acc + i.amountCents, 0);
+
+    if (reschedules) {
+      if (installments.some((i) => isCharged(i, now))) {
+        throw new RangeError('Ya se ha cobrado una parte: solo puedes cambiar el nombre, la categoría y el importe de las cuotas.');
+      }
+      const schedule = await scheduleFor(tx, userId, input, now);
+      await deleteInstallments(tx, installments);
+      await tx.update(s.cardPurchases).set(purchaseValues(input)).where(eq(s.cardPurchases.id, purchaseId));
+      await insertInstallments(tx, userId, purchaseId, schedule, now);
+      return;
+    }
+
+    const { name, categoryId } = input;
+    await assertRefs(tx, userId, 'expense', categoryId, input.accountId);
+    await tx.update(s.cardPurchases).set({ name, categoryId }).where(eq(s.cardPurchases.id, purchaseId));
+    const editable = installments.filter((i) => !isSettled(i)).map((i) => i.id);
+    if (editable.length > 0) {
+      await tx.update(s.entries).set({ name, categoryId }).where(inArray(s.entries.cardInstallmentId, editable));
+    }
+  });
+}
+
+export async function updateInstallmentAmount(
+  db: Db, userId: string, installmentId: string, amountCents: number, scope: InstallmentScope,
+): Promise<void> {
+  assertAmount(amountCents);
+  if (amountCents < 1) throw new RangeError('Importe no válido');
+  await db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const [owner] = await tx.select({ purchaseId: s.cardPurchases.id })
+      .from(s.cardInstallments).innerJoin(s.cardPurchases, eq(s.cardInstallments.purchaseId, s.cardPurchases.id))
+      .where(and(eq(s.cardInstallments.id, installmentId), eq(s.cardPurchases.userId, userId)));
+    if (!owner) throw new NotFoundError('Cuota no encontrada');
+    const { installments } = await findPurchase(tx, userId, owner.purchaseId);
+    const target = installments.find((i) => i.id === installmentId)!;
+    if (isSettled(target)) throw new ClosedMonthError('El mes está cerrado');
+
+    const ids = scope === 'one'
+      ? [target.id]
+      : installments.filter((i) => i.number >= target.number && !isSettled(i)).map((i) => i.id);
+    await tx.update(s.cardInstallments).set({ amountCents }).where(inArray(s.cardInstallments.id, ids));
+    await tx.update(s.entries).set({ amountCents }).where(inArray(s.entries.cardInstallmentId, ids));
+  });
+}
+
+/** Quita la compra. Las cuotas de meses cerrados se conservan (`keptPaid`) y la compra queda cancelada. */
+export async function deletePurchase(db: Db, userId: string, purchaseId: string): Promise<{ keptPaid: boolean }> {
+  return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const { installments } = await findPurchase(tx, userId, purchaseId);
+    await deleteInstallments(tx, installments.filter((i) => !isSettled(i)));
+    const keptPaid = installments.some(isSettled);
+    if (keptPaid) {
+      await tx.update(s.cardPurchases).set({ cancelledAt: new Date() }).where(eq(s.cardPurchases.id, purchaseId));
+    } else {
+      await tx.delete(s.cardPurchases).where(eq(s.cardPurchases.id, purchaseId));
+    }
+    return { keptPaid };
+  });
+}

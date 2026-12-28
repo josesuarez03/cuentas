@@ -3,7 +3,7 @@ import type { Db } from '@/db/types';
 
 export interface Fixture {
   userId: string;
-  accounts: { principal: string; trade: string; ahorro: string };
+  accounts: { principal: string; trade: string; ahorro: string; tarjeta: string };
   categories: { ingresos: string; piso: string; suscripciones: string; tarjeta: string };
   items: { nomina: string; gas: string; portatil: string; prime: string };
   pocketId: string;
@@ -18,6 +18,9 @@ export async function createFixture(db: Db, userId = 'u1'): Promise<Fixture> {
     { userId, name: 'Trade', bank: 'Trade Republic', type: 'investment', defaultSavingsPercent: 80 },
     { userId, name: 'BBVA ahorro', bank: 'BBVA', type: 'savings', defaultSavingsPercent: 20 },
   ]).returning();
+  const [visa] = await db.insert(s.bankAccounts).values({
+    userId, name: 'Tarjeta BBVA', bank: 'BBVA', type: 'credit_card', chargeDay: 5, paymentAccountId: principal.id,
+  }).returning();
 
   const [ingresos, piso, suscripciones, tarjeta] = await db.insert(s.categories).values([
     { userId, name: 'Ingresos', kind: 'income', sortOrder: 0 },
@@ -38,7 +41,7 @@ export async function createFixture(db: Db, userId = 'u1'): Promise<Fixture> {
 
   return {
     userId,
-    accounts: { principal: principal.id, trade: trade.id, ahorro: ahorro.id },
+    accounts: { principal: principal.id, trade: trade.id, ahorro: ahorro.id, tarjeta: visa.id },
     categories: { ingresos: ingresos.id, piso: piso.id, suscripciones: suscripciones.id, tarjeta: tarjeta.id },
     items: { nomina: nomina.id, gas: gas.id, portatil: portatil.id, prime: prime.id },
     pocketId: pocket.id,

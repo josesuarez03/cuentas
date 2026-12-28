@@ -1,7 +1,10 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { subscriptionPaysOn } from '@/features/cards/domain/schedule';
+import { cardChargeDays } from '@/features/cards/server/purchases';
 import { assertRefs } from '@/features/settings/server/templates';
+import { todayIso } from '@/lib/iso-date';
 import { addMonths, type YearMonth } from '@/lib/year-month';
 import { assertAmount, ClosedMonthError, NotFoundError, notConfirmed, openMonth, propagateAmount } from './entries';
 import { openMonthsFrom } from './months';
@@ -18,7 +21,7 @@ export type DeleteScope = 'month' | 'following';
 
 type EntryRow = typeof s.entries.$inferSelect;
 
-async function editableEntry(db: Db, userId: string, entryId: string): Promise<{ entry: EntryRow; yearMonth: YearMonth }> {
+export async function editableEntry(db: Db, userId: string, entryId: string): Promise<{ entry: EntryRow; yearMonth: YearMonth }> {
   const [row] = await db.select({ entry: s.entries, yearMonth: s.months.yearMonth, monthStatus: s.months.status })
     .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
     .where(and(eq(s.entries.id, entryId), eq(s.months.userId, userId)));
@@ -47,6 +50,13 @@ async function assertNotMovedToCard(db: Db, userId: string, accountId: string) {
   if (account?.type === 'credit_card') throw new RangeError('Un gasto puntual no se puede pasar a una tarjeta aquí.');
 }
 
+/** Al cambiar de cuenta, una suscripción toma el día de cobro de su tarjeta nueva o se queda sin él. */
+async function paysOnAfterMove(db: Db, userId: string, entry: EntryRow, yearMonth: YearMonth, accountId: string) {
+  if (entry.kind !== 'expense' || !entry.recurringItemId || accountId === entry.accountId) return entry.paysOn;
+  const chargeDay = (await cardChargeDays(db, userId)).get(accountId);
+  return chargeDay === undefined ? null : subscriptionPaysOn(yearMonth, chargeDay, todayIso(entry.createdAt));
+}
+
 export async function updateEntry(db: Db, userId: string, entryId: string, patch: EntryPatch): Promise<void> {
   assertAmount(patch.amountCents);
   await db.transaction(async (tx) => {
@@ -58,7 +68,8 @@ export async function updateEntry(db: Db, userId: string, entryId: string, patch
       await assertNotMovedToCard(tx, userId, patch.accountId);
     }
     const { name, amountCents, categoryId, accountId } = patch;
-    await tx.update(s.entries).set({ name, amountCents, categoryId, accountId }).where(eq(s.entries.id, entryId));
+    const paysOn = await paysOnAfterMove(tx, userId, entry, yearMonth, accountId);
+    await tx.update(s.entries).set({ name, amountCents, categoryId, accountId, paysOn }).where(eq(s.entries.id, entryId));
     if (!entry.recurringItemId) return;
 
     // Solo lo que cambia: la plantilla puede haberse editado en Ajustes después de generar esta partida.

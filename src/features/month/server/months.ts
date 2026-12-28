@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, gt, gte, isNotNull, lt, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { generateEntries } from '@/features/month/domain/generation';
+import { subscriptionPaysOn } from '@/features/cards/domain/schedule';
+import { cardChargeDays, materializeInstallments } from '@/features/cards/server/purchases';
+import { generateEntries, type GeneratedEntry } from '@/features/month/domain/generation';
 import { recomputeView, type CategoryGroup, type MonthView } from '@/features/month/domain/month-view';
-import type { IsoDate } from '@/lib/iso-date';
+import { todayIso, type IsoDate } from '@/lib/iso-date';
 import type { YearMonth } from '@/lib/year-month';
 import { getUserCalendar, pendingPaydays } from './payday';
 
@@ -33,13 +35,33 @@ export async function openMonthsFrom(db: Db, userId: string, current: YearMonth)
     .orderBy(asc(s.months.yearMonth));
 }
 
+/**
+ * Pone en fila, hasta el final de la transacción, lo que crea meses o cuotas de un usuario: sin esto, una compra y
+ * el mes de una de sus cuotas creados a la vez no se verían entre sí y la cuota se quedaría sin partida.
+ */
+export async function lockUser(db: Db, userId: string): Promise<void> {
+  await db.select({ id: s.user.id }).from(s.user).where(eq(s.user.id, userId)).for('no key update');
+}
+
+/** A los gastos con tarjeta les pone el día en que se cargan. */
+async function withPaysOn(db: Db, userId: string, generated: GeneratedEntry[], ym: YearMonth, now: Date) {
+  const chargeDays = await cardChargeDays(db, userId);
+  return generated.map((entry) => {
+    const chargeDay = entry.kind === 'expense' ? chargeDays.get(entry.accountId) : undefined;
+    return { ...entry, paysOn: chargeDay === undefined ? null : subscriptionPaysOn(ym, chargeDay, todayIso(now)) };
+  });
+}
+
 /** Añade la recurrente a los meses abiertos en los que toque y no esté. */
-export async function insertRecurringInOpenMonths(db: Db, userId: string, itemId: string, current: YearMonth): Promise<void> {
+export async function insertRecurringInOpenMonths(
+  db: Db, userId: string, itemId: string, current: YearMonth, now: Date = new Date(),
+): Promise<void> {
   const [item] = await db.select().from(s.recurringItems)
     .where(and(eq(s.recurringItems.id, itemId), eq(s.recurringItems.userId, userId))).limit(1);
   if (!item) return;
   for (const month of await openMonthsFrom(db, userId, current)) {
-    const [entry] = generateEntries([item], await lastAmounts(db, userId, month.yearMonth), month.yearMonth);
+    const generated = generateEntries([item], await lastAmounts(db, userId, month.yearMonth), month.yearMonth);
+    const [entry] = await withPaysOn(db, userId, generated, month.yearMonth, now);
     if (entry) await db.insert(s.entries).values({ ...entry, monthId: month.id }).onConflictDoNothing();
   }
 }
@@ -87,11 +109,12 @@ async function allocateFunds(db: Db, userId: string, monthId: string) {
   })));
 }
 
-export async function ensureMonth(db: Db, userId: string, ym: YearMonth): Promise<string> {
+export async function ensureMonth(db: Db, userId: string, ym: YearMonth, now: Date = new Date()): Promise<string> {
   const existing = await findMonth(db, userId, ym);
   if (existing) return existing.id;
 
   return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
     const [created] = await tx.insert(s.months).values({ userId, yearMonth: ym })
       .onConflictDoNothing().returning({ id: s.months.id });
     if (!created) return (await findMonth(tx, userId, ym))!.id;
@@ -100,8 +123,10 @@ export async function ensureMonth(db: Db, userId: string, ym: YearMonth): Promis
       .where(and(eq(s.recurringItems.userId, userId), eq(s.recurringItems.active, true)));
     const generated = generateEntries(items, await lastAmounts(tx, userId, ym), ym);
     if (generated.length > 0) {
-      await tx.insert(s.entries).values(generated.map((g) => ({ ...g, monthId: created.id })));
+      const rows = await withPaysOn(tx, userId, generated, ym, now);
+      await tx.insert(s.entries).values(rows.map((g) => ({ ...g, monthId: created.id })));
     }
+    await materializeInstallments(tx, userId, ym, created.id);
 
     const [prev] = await tx.select({ id: s.months.id }).from(s.months)
       .where(and(eq(s.months.userId, userId), lt(s.months.yearMonth, ym)))

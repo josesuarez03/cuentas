@@ -1,0 +1,279 @@
+import { and, asc, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import * as s from '@/db/schema';
+import type { Db } from '@/db/types';
+import { ClosedMonthError, NotFoundError, updateEntryAmount } from '@/features/month/server/entries';
+import { reopenMonth } from '@/features/month/server/lifecycle';
+import { ensureMonth } from '@/features/month/server/months';
+import { createTestDb } from '@/test/db';
+import { createFixture, type Fixture } from '@/test/fixtures';
+import {
+  createPurchase, deletePurchase, updateInstallmentAmount, updatePurchase, type PurchaseInput,
+} from './purchases';
+
+const now = new Date('2027-01-10T12:00:00Z');
+const jan3 = new Date('2027-01-03T12:00:00Z');
+const CHARGED = 'Ya se ha cobrado una parte: solo puedes cambiar el nombre, la categoría y el importe de las cuotas.';
+
+let db: Db;
+let f: Fixture;
+
+beforeEach(async () => {
+  db = await createTestDb();
+  f = await createFixture(db);
+  await ensureMonth(db, f.userId, '2027-01');
+});
+
+const shoes = (over: Partial<PurchaseInput> = {}): PurchaseInput => ({
+  accountId: f.accounts.tarjeta, categoryId: f.categories.piso, name: 'Zapatillas',
+  purchaseDate: '2027-01-10', totalCents: 6000, installments: 3, ...over,
+});
+const dinner = (over: Partial<PurchaseInput> = {}) =>
+  shoes({ name: 'Cena', purchaseDate: '2026-12-30', totalCents: 5000, installments: 1, ...over });
+const create = (input: PurchaseInput, at = now) => createPurchase(db, f.userId, input, at);
+const open = async (...yms: string[]) => { for (const ym of yms) await ensureMonth(db, f.userId, ym); };
+const close = async (ym: string) => {
+  await open(ym);
+  await db.update(s.months).set({ status: 'closed' }).where(and(eq(s.months.userId, f.userId), eq(s.months.yearMonth, ym)));
+};
+const purchases = () => db.select().from(s.cardPurchases);
+const installments = () => db.select().from(s.cardInstallments).orderBy(asc(s.cardInstallments.number));
+/** Partidas de compras: [mes, nombre, número de cuota, importe]. */
+const cardEntries = async () => (await db.select({
+  ym: s.months.yearMonth, name: s.entries.name, number: s.entries.installmentNumber, cents: s.entries.amountCents,
+}).from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+  .innerJoin(s.cardInstallments, eq(s.entries.cardInstallmentId, s.cardInstallments.id))
+  .orderBy(asc(s.months.yearMonth), asc(s.entries.name))).map((r) => [r.ym, r.name, r.number, r.cents]);
+
+describe('createPurchase', () => {
+  it('a cuotas: cada una aparece al generarse su mes', async () => {
+    await create(shoes());
+    expect(await cardEntries()).toEqual([]);
+    await open('2027-02', '2027-03', '2027-04', '2027-05');
+    expect(await cardEntries()).toEqual([
+      ['2027-02', 'Zapatillas', 1, 2000], ['2027-03', 'Zapatillas', 2, 2000], ['2027-04', 'Zapatillas', 3, 2000],
+    ]);
+  });
+
+  it('pago completo en un mes abierto: crea la partida', async () => {
+    await create(dinner());
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 5000]]);
+    const [entry] = await db.select().from(s.entries).where(eq(s.entries.name, 'Cena'));
+    expect(entry).toMatchObject({
+      kind: 'expense', categoryId: f.categories.piso, accountId: f.accounts.tarjeta, recurringItemId: null, status: null, paysOn: null,
+    });
+  });
+
+  it('también crea la partida en el mes siguiente si ya está preparado', async () => {
+    await open('2027-02');
+    await create(shoes());
+    expect(await cardEntries()).toEqual([['2027-02', 'Zapatillas', 1, 2000]]);
+  });
+
+  it('pago completo en un mes cerrado: se rechaza y no guarda nada', async () => {
+    await close('2026-12');
+    const attempt = create(dinner({ purchaseDate: '2026-12-02' }));
+    await expect(attempt).rejects.toBeInstanceOf(ClosedMonthError);
+    await expect(attempt).rejects.toThrow('Diciembre 2026 está cerrado. Cambia la fecha o reabre el mes.');
+    expect(await purchases()).toEqual([]);
+  });
+
+  it('a cuotas con un mes cerrado: esa se da por pagada y la siguiente entra en enero', async () => {
+    await close('2026-12');
+    await create(dinner({ purchaseDate: '2026-12-02', totalCents: 6000, installments: 3 }));
+    expect((await installments()).map((i) => [i.chargeOn, i.assumedPaid])).toEqual([
+      ['2026-12-05', true], ['2027-01-05', false], ['2027-02-05', false],
+    ]);
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 2, 2000]]);
+  });
+
+  it('las cuotas de meses pasados que no existen se dan por pagadas', async () => {
+    await create(shoes({ purchaseDate: '2026-11-02' }));
+    expect((await installments()).map((i) => i.assumedPaid)).toEqual([true, true, false]);
+  });
+
+  it('rechaza fechas futuras, repartos imposibles y cuentas que no son tarjeta', async () => {
+    await expect(create(shoes({ purchaseDate: '2027-01-11' }))).rejects.toThrow(new RangeError('La fecha no puede ser futura.'));
+    await expect(create(shoes({ totalCents: 2 }))).rejects.toThrow(new RangeError('El importe es demasiado pequeño para esas cuotas.'));
+    await expect(create(shoes({ installments: 121, totalCents: 50000 }))).rejects.toBeInstanceOf(RangeError);
+    await expect(create(shoes({ accountId: f.accounts.principal }))).rejects.toBeInstanceOf(RangeError);
+    expect(await purchases()).toEqual([]);
+  });
+
+  it('hoy es el día de Madrid, no el de UTC', async () => {
+    await create(shoes({ purchaseDate: '2027-01-11' }), new Date('2027-01-10T23:30:00Z'));
+    expect(await purchases()).toHaveLength(1);
+  });
+
+  it('no acepta tarjetas ni categorías de otro usuario', async () => {
+    const other = await createFixture(db, 'u2');
+    await expect(create(shoes({ accountId: other.accounts.tarjeta }))).rejects.toBeInstanceOf(NotFoundError);
+    await expect(create(shoes({ categoryId: other.categories.piso }))).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('una tarjeta sin día de cobro cobra el 5', async () => {
+    await db.update(s.bankAccounts).set({ chargeDay: null }).where(eq(s.bankAccounts.id, f.accounts.tarjeta));
+    await create(dinner());
+    expect((await installments())[0].chargeOn).toBe('2027-01-05');
+  });
+});
+
+describe('materializeInstallments', () => {
+  it('generar el mes en paralelo no duplica cuotas', async () => {
+    await create(shoes());
+    await Promise.all([1, 2, 3].map(() => ensureMonth(db, f.userId, '2027-02')));
+    expect(await cardEntries()).toEqual([['2027-02', 'Zapatillas', 1, 2000]]);
+  });
+
+  it('un mes solo recibe las cuotas de su usuario', async () => {
+    const other = await createFixture(db, 'u2');
+    await create(shoes());
+    await ensureMonth(db, other.userId, '2027-02');
+    expect(await cardEntries()).toEqual([]);
+  });
+
+  it('reabrir un mes no crea la cuota que se dio por pagada', async () => {
+    await close('2026-12');
+    await create(dinner({ purchaseDate: '2026-12-02', installments: 3 }));
+    await reopenMonth(db, f.userId, '2026-12', '2027-01');
+    await open('2026-12');
+    expect((await cardEntries()).map((r) => r[0])).toEqual(['2027-01']);
+  });
+});
+
+describe('updatePurchase', () => {
+  it('antes del primer cobro pasa de 1 a 3 cuotas y rehace las partidas', async () => {
+    const id = await create(dinner(), jan3);
+    await updatePurchase(db, f.userId, id, dinner({ installments: 3, totalCents: 10000 }), jan3);
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 3334]]);
+    await open('2027-02', '2027-03', '2027-04');
+    expect((await cardEntries()).map((r) => r[0])).toEqual(['2027-01', '2027-02', '2027-03']);
+    expect((await purchases())[0].installmentsTotal).toBe(3);
+  });
+
+  it('el propio día de cobro ya cuenta como cobrada', async () => {
+    const id = await create(dinner(), jan3);
+    await updatePurchase(db, f.userId, id, dinner({ totalCents: 5100 }), new Date('2027-01-04T12:00:00Z'));
+    await expect(updatePurchase(db, f.userId, id, dinner({ totalCents: 5200 }), new Date('2027-01-05T00:30:00+01:00')))
+      .rejects.toThrow(new RangeError(CHARGED));
+  });
+
+  it('con una parte cobrada no cambia fecha, total, cuotas ni tarjeta', async () => {
+    const [visa] = await db.insert(s.bankAccounts)
+      .values({ userId: f.userId, name: 'Visa', bank: 'ING', type: 'credit_card' }).returning();
+    const id = await create(dinner());
+    for (const over of [{ purchaseDate: '2026-12-31' }, { totalCents: 5001 }, { installments: 2 }, { accountId: visa.id }]) {
+      await expect(updatePurchase(db, f.userId, id, dinner(over), now)).rejects.toThrow(new RangeError(CHARGED));
+    }
+  });
+
+  it('una cuota dada por pagada también cuenta como cobrada', async () => {
+    const id = await create(shoes());
+    await db.update(s.cardInstallments).set({ assumedPaid: true }).where(eq(s.cardInstallments.number, 1));
+    await expect(updatePurchase(db, f.userId, id, shoes({ totalCents: 9000 }), now)).rejects.toThrow(new RangeError(CHARGED));
+  });
+
+  it('nombre y categoría cambian siempre, menos en los meses cerrados', async () => {
+    const id = await create(dinner({ installments: 2 }));
+    await open('2027-02');
+    await close('2027-01');
+    const patch = { name: 'Cena de empresa', categoryId: f.categories.suscripciones };
+    await updatePurchase(db, f.userId, id, dinner({ installments: 2, ...patch }), now);
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 2500], ['2027-02', 'Cena de empresa', 2, 2500]]);
+    expect((await purchases())[0]).toMatchObject(patch);
+    const [feb] = await db.select().from(s.entries).where(eq(s.entries.name, patch.name));
+    expect(feb.categoryId).toBe(patch.categoryId);
+  });
+
+  it('un cambio rechazado deja la compra como estaba', async () => {
+    const id = await create(dinner(), jan3);
+    await expect(updatePurchase(db, f.userId, id, dinner({ totalCents: 2, installments: 3 }), jan3)).rejects.toBeInstanceOf(RangeError);
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 5000]]);
+  });
+
+  it('no toca compras de otro usuario', async () => {
+    const other = await createFixture(db, 'u2');
+    const id = await create(dinner());
+    await expect(updatePurchase(db, other.userId, id, dinner(), now)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('updateInstallmentAmount', () => {
+  let ids: string[];
+  beforeEach(async () => {
+    await create(shoes());
+    await open('2027-02', '2027-03');
+    ids = (await installments()).map((i) => i.id);
+  });
+  const amounts = async () => (await installments()).map((i) => i.amountCents);
+
+  it('«solo esta» cambia la cuota y su partida', async () => {
+    await updateInstallmentAmount(db, f.userId, ids[0], 2100, 'one');
+    expect(await amounts()).toEqual([2100, 2000, 2000]);
+    expect((await cardEntries()).map((r) => r[3])).toEqual([2100, 2000]);
+  });
+
+  it('«esta y las siguientes» no toca las anteriores y llega a las que aún no tienen mes', async () => {
+    await updateInstallmentAmount(db, f.userId, ids[1], 2100, 'following');
+    expect(await amounts()).toEqual([2000, 2100, 2100]);
+    await open('2027-04');
+    expect((await cardEntries()).map((r) => r[3])).toEqual([2000, 2100, 2100]);
+  });
+
+  it('no cambia cuotas de meses cerrados', async () => {
+    await close('2027-03');
+    await expect(updateInstallmentAmount(db, f.userId, ids[1], 1, 'one')).rejects.toBeInstanceOf(ClosedMonthError);
+    await updateInstallmentAmount(db, f.userId, ids[0], 2100, 'following');
+    expect(await amounts()).toEqual([2100, 2000, 2100]);
+  });
+
+  it('rechaza importes no válidos y cuotas de otro usuario', async () => {
+    const other = await createFixture(db, 'u2');
+    for (const cents of [0, -1, 1.5]) {
+      await expect(updateInstallmentAmount(db, f.userId, ids[0], cents, 'one')).rejects.toBeInstanceOf(RangeError);
+    }
+    await expect(updateInstallmentAmount(db, other.userId, ids[0], 100, 'one')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('el importe de una cuota no se cambia desde la partida, que se quedaría sin su cuota', async () => {
+    const [entry] = await db.select().from(s.entries).where(eq(s.entries.cardInstallmentId, ids[0]));
+    await expect(updateEntryAmount(db, f.userId, entry.id, 1)).rejects.toBeInstanceOf(RangeError);
+  });
+});
+
+describe('deletePurchase', () => {
+  it('sin cuotas en meses cerrados lo borra todo', async () => {
+    const id = await create(shoes());
+    await open('2027-02');
+    expect(await deletePurchase(db, f.userId, id)).toEqual({ keptPaid: false });
+    expect(await purchases()).toEqual([]);
+    expect(await installments()).toEqual([]);
+    expect(await db.select().from(s.entries).where(eq(s.entries.name, 'Zapatillas'))).toEqual([]);
+  });
+
+  it('con cuotas en meses cerrados las conserva, quita las demás y la da por cancelada', async () => {
+    const id = await create(dinner({ installments: 3, totalCents: 6000 }));
+    await open('2027-02');
+    await close('2027-01');
+    expect(await deletePurchase(db, f.userId, id)).toEqual({ keptPaid: true });
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 2000]]);
+    expect(await installments()).toHaveLength(1);
+    expect((await purchases())[0].cancelledAt).toBeInstanceOf(Date);
+    await open('2027-03');
+    expect(await cardEntries()).toHaveLength(1);
+  });
+
+  it('conserva las que se dieron por pagadas al crearla', async () => {
+    await close('2026-12');
+    const id = await create(dinner({ purchaseDate: '2026-12-02', installments: 3 }));
+    expect(await deletePurchase(db, f.userId, id)).toEqual({ keptPaid: true });
+    expect((await installments()).map((i) => i.number)).toEqual([1]);
+    expect(await cardEntries()).toEqual([]);
+  });
+
+  it('no borra compras de otro usuario', async () => {
+    const other = await createFixture(db, 'u2');
+    const id = await create(shoes());
+    await expect(deletePurchase(db, other.userId, id)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});

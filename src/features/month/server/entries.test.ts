@@ -161,6 +161,12 @@ describe('addOneOffEntry', () => {
       categoryId: other.categories.piso, accountId: f.accounts.principal, amountCents: 100,
     })).rejects.toBeInstanceOf(NotFoundError);
   });
+  it('no acepta una tarjeta: esos gastos son compras', async () => {
+    await expect(addOneOffEntry(db, f.userId, {
+      yearMonth: '2026-10', kind: 'expense', name: 'Cena',
+      categoryId: f.categories.piso, accountId: f.accounts.tarjeta, amountCents: 100,
+    })).rejects.toThrow(new RangeError('Las tarjetas solo admiten compras.'));
+  });
 });
 
 describe('setSavingsSplit', () => {
@@ -183,6 +189,6 @@ describe('getCatalog', () => {
   it('lista categorías principales y cuentas del usuario', async () => {
     const c = await getCatalog(db, f.userId);
     expect(c.categories.map((x) => x.name)).toEqual(['Ingresos', 'Piso', 'Suscripciones', 'Tarjeta']);
-    expect(c.accounts.map((x) => x.name)).toEqual(['BBVA ahorro', 'BBVA principal', 'Trade']);
+    expect(c.accounts.map((x) => x.name)).toEqual(['BBVA ahorro', 'BBVA principal', 'Tarjeta BBVA', 'Trade']);
   });
 });
