@@ -5,15 +5,15 @@ Web personal de presupuesto mensual para Jose y su pareja (cada uno con sus dato
 ## Documentos (leer antes de tocar código)
 
 - Spec base: `docs/superpowers/specs/2026-10-30-finanzas-personales-design.md`
-- Spec en curso: `docs/superpowers/specs/2026-12-28-mes-y-tarjeta-design.md`
-- Plan en curso: `docs/superpowers/plans/2026-12-28-plan-5-mes-y-tarjeta.md` (los planes 1, 2a, 2b, 3 y 4 están terminados)
+- Specs en curso: `docs/superpowers/specs/2026-12-28-mes-y-tarjeta-design.md` y `docs/superpowers/specs/2026-12-28-login-contrasena-design.md` (login con email y contraseña)
+- Planes en curso: `docs/superpowers/plans/2026-12-28-plan-5-mes-y-tarjeta.md` y `docs/superpowers/plans/2026-12-28-plan-6-login-contrasena.md` (los planes 1, 2a, 2b, 3 y 4 están terminados)
 - Sistema de diseño «Kuadrix»: `docs/design/README.md` y `docs/design/tokens.json`
 
 ## Cómo trabajar
 
 - Ejecuta el plan tarea a tarea con la skill `superpowers:subagent-driven-development` (o `superpowers:executing-plans`). Marca cada `- [ ]` al terminar.
 - TDD: test que falla → implementación mínima → test en verde → commit. No saltes pasos.
-- No añadas funciones fuera del plan 5 (YAGNI). Si algo del plan no funciona con las versiones instaladas, para, explica el problema y propón el cambio mínimo.
+- No añadas funciones fuera de los planes en curso (YAGNI). Si algo del plan no funciona con las versiones instaladas, para, explica el problema y propón el cambio mínimo.
 - En la tarea 14 (Vercel, Neon, Google OAuth, variables de entorno) los pasos de cuentas externas los hace Jose: pídeselos y espera.
 - En el plan 3, lo de «Pasos que hace Jose» (dominio verificado en Resend, comprobar Vercel) lo hace Jose: pídeselo y espera.
 - En el plan 4, activar Speed Insights en Vercel y las pruebas en móviles reales las hace Jose: pídeselo y espera.

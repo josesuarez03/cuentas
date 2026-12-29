@@ -50,6 +50,7 @@ const settings: SettingsView = {
   accounts: [{ id: 'a1', name: 'BBVA principal', bank: 'BBVA', type: 'checking', defaultSavingsPercent: 0, chargeDay: null, paymentAccountId: null }],
   categories: [{ id: 'c1', name: 'Luz', kind: 'expense', parentId: null }],
   recurring, purchases: [], pockets: [], funds: [], preferences: { emailNotifications: true, pushNotifications: false },
+  access: { email: 'jose@e2e.kuadrix.test', hasPassword: false, hasGoogle: true },
 };
 
 function ui(over: Partial<SettingsView> = {}) {

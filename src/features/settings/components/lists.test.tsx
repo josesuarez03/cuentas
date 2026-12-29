@@ -33,6 +33,7 @@ const settings: SettingsView = {
   pockets: [{ id: 'p1', name: 'Ocio', accountId: 'a1', monthlyLimitCents: 15000 }],
   funds: [{ id: 'f1', name: 'Regalos', accountId: 'a1', monthlyAllocationCents: 5000, balanceCents: 5000 }],
   preferences: { emailNotifications: true, pushNotifications: false },
+  access: { email: 'jose@e2e.kuadrix.test', hasPassword: false, hasGoogle: true },
 };
 
 it.each([

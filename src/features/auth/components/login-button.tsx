@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { useOnline } from '@/shared/hooks/use-online';
 import { authClient } from '@/features/auth/auth-client';
+import { clearDeviceData } from '@/features/auth/client/device-data';
+import { NETWORK_ERROR } from '@/features/auth/client/use-auth-request';
+import { FormError } from './field';
 
 function GoogleMark() {
   return (
@@ -17,6 +21,8 @@ function GoogleMark() {
 
 export function LoginButton({ callbackURL }: { callbackURL: string }) {
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const online = useOnline();
   const checking = useRef(false);
 
   // PWA de iPhone: Google se abre en una ventana aparte que comparte cookies; al cerrarla,
@@ -28,7 +34,7 @@ export function LoginButton({ callbackURL }: { callbackURL: string }) {
       try {
         const { data } = await authClient.getSession();
         if (data?.session) {
-          window.location.replace('/');
+          window.location.replace(callbackURL);
           return;
         }
       } catch {
@@ -49,21 +55,34 @@ export function LoginButton({ callbackURL }: { callbackURL: string }) {
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('focus', onFocus);
     };
-  }, []);
+  }, [callbackURL]);
+
+  async function open() {
+    setLoading(true);
+    setFailed(false);
+    await clearDeviceData();
+    try {
+      const { error } = await authClient.signIn.social({ provider: 'google', callbackURL, errorCallbackURL: '/login?error=acceso' });
+      if (!error) return;
+    } catch {
+      // Sin red: el mismo aviso.
+    }
+    setLoading(false);
+    setFailed(true);
+  }
 
   return (
-    <Button
-      variant="outline"
-      className="h-12 w-full gap-3 border-ink/30 bg-surface text-base font-medium text-ink hover:bg-surface-sunk hover:text-ink dark:border-ink/30 dark:bg-surface dark:hover:bg-surface-sunk"
-      disabled={loading}
-      onClick={async () => {
-        setLoading(true);
-        const { error } = await authClient.signIn.social({ provider: 'google', callbackURL, errorCallbackURL: '/login?error=acceso' });
-        if (error) setLoading(false);
-      }}
-    >
-      <GoogleMark />
-      {loading ? 'Abriendo Google…' : 'Entrar con Google'}
-    </Button>
+    <>
+      {failed && <FormError>{NETWORK_ERROR}</FormError>}
+      <Button
+        variant="outline"
+        className="h-12 w-full gap-3 border-ink/30 bg-surface text-base font-medium text-ink hover:bg-surface-sunk hover:text-ink dark:border-ink/30 dark:bg-surface dark:hover:bg-surface-sunk"
+        disabled={loading || !online}
+        onClick={open}
+      >
+        <GoogleMark />
+        {loading ? 'Abriendo Google…' : 'Entrar con Google'}
+      </Button>
+    </>
   );
 }

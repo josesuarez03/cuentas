@@ -1,3 +1,5 @@
+import { currentPlatform, isIos, type Platform } from '@/features/auth/client/platform';
+
 export type PushHint = 'ios-install' | 'ios-old' | 'unsupported';
 
 export const PUSH_HINT_TEXT: Record<PushHint, string> = {
@@ -7,19 +9,11 @@ export const PUSH_HINT_TEXT: Record<PushHint, string> = {
   unsupported: 'Este navegador no admite avisos push. Te avisamos por correo.',
 };
 
-export function pushHint(env: { userAgent: string; maxTouchPoints: number; standalone: boolean }): PushHint {
-  const ios =
-    /iPhone|iPad|iPod/.test(env.userAgent) || (/Macintosh/.test(env.userAgent) && env.maxTouchPoints > 1);
-  if (!ios) return 'unsupported';
+export function pushHint(env: Platform): PushHint {
+  if (!isIos(env)) return 'unsupported';
   return env.standalone ? 'ios-old' : 'ios-install';
 }
 
 export function currentPushHint(): PushHint {
-  return pushHint({
-    userAgent: navigator.userAgent,
-    maxTouchPoints: navigator.maxTouchPoints,
-    standalone:
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (navigator as { standalone?: boolean }).standalone === true,
-  });
+  return pushHint(currentPlatform());
 }

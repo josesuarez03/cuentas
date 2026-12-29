@@ -96,21 +96,28 @@ it('compras con tarjeta: cuotas únicas, una partida por cuota y borrado en casc
   expect(kept.cardInstallmentId).toBeNull();
 });
 
-/** Copia de ./drizzle con las migraciones anteriores a la 0003, para sembrar datos «de antes». */
-function migrationsBefore0003(): string {
+/** Copia de ./drizzle con las migraciones anteriores a la 0004 (las que ya tiene producción), para sembrar datos «de antes». */
+function migrationsBefore0004(): string {
   const dir = mkdtempSync(join(tmpdir(), 'kuadrix-mig-'));
   cpSync('./drizzle', dir, { recursive: true });
   const path = join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(readFileSync(path, 'utf8')) as { entries: { idx: number }[] };
-  writeFileSync(path, JSON.stringify({ ...journal, entries: journal.entries.filter((e) => e.idx < 3) }));
+  writeFileSync(path, JSON.stringify({ ...journal, entries: journal.entries.filter((e) => e.idx < 4) }));
   return dir;
 }
 
-it('la migración 0003 rellena tarjetas y préstamos solo cuando la pareja es inequívoca', async () => {
+it('la migración 0004 rellena tarjetas y préstamos solo cuando la pareja es inequívoca, y no toca el login', async () => {
   const db = drizzle(new PGlite(), { schema: s });
-  const before = migrationsBefore0003();
+  const before = migrationsBefore0004();
   await migrate(db, { migrationsFolder: before });
   rmSync(before, { recursive: true });
+  // Drizzle solo mira la fecha de la última aplicada: una 0004 con fecha anterior se saltaría sin avisar.
+  const applied = async () => (await db.execute<{ created_at: string }>(
+    sql`select created_at from drizzle.__drizzle_migrations order by id`,
+  )).rows.map((r) => Number(r.created_at));
+  const journal = JSON.parse(readFileSync('./drizzle/meta/_journal.json', 'utf8')) as { entries: { when: number }[] };
+  const dates = journal.entries.map((e) => e.when);
+  expect(await applied()).toEqual(dates.slice(0, 4));
 
   // SQL a mano: el esquema de Drizzle ya tiene columnas que aquí aún no existen.
   const id = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
@@ -155,7 +162,27 @@ it('la migración 0003 rellena tarjetas y préstamos solo cuando la pareja es in
   await entry(207, lentMonth, 'loan_out', 'Préstamo a Luis');
   await entry(208, lentMonth, 'loan_out', 'Préstamo a Luis');
 
+  // Login con contraseña: ya en uso cuando llega la 0004.
+  await db.execute(sql`insert into account (id, account_id, provider_id, user_id, password) values ('c1', 'u1', 'credential', 'u1', 'hash')`);
+  await db.execute(sql`insert into session (id, expires_at, token, user_id) values ('s1', '2027-02-01', 'token', 'u1')`);
+  await db.execute(sql`insert into auth_devices (user_id, device_hash) values ('u1', 'd1'), ('u2', 'd2')`);
+  await db.execute(sql`insert into auth_codes (email, device_hash, ip_hash, known_device, code_hash, expires_at)
+    values ('u1@example.com', 'd1', 'ip', true, 'codigo', '2027-01-01')`);
+  await db.execute(sql`insert into auth_failures (email, device_hash, known_device) values ('u1@example.com', 'd1', true)`);
+  const login = async () => ({
+    users: await db.select().from(s.user).orderBy(s.user.id),
+    accounts: await db.select().from(s.account),
+    sessions: await db.select().from(s.session),
+    devices: await db.select().from(s.authDevices).orderBy(s.authDevices.userId),
+    codes: await db.select().from(s.authCodes),
+    failures: await db.select().from(s.authFailures),
+  });
+  const loginBefore = await login();
+  expect(Object.values(loginBefore).map((r) => r.length)).toEqual([2, 1, 1, 2, 1, 1]);
+
   await migrate(db, { migrationsFolder: './drizzle' });
+  expect(await applied()).toEqual(dates);
+  expect(await login()).toEqual(loginBefore);
 
   const accounts = await db.select().from(s.bankAccounts);
   const account = (accountId: string) => accounts.find((a) => a.id === accountId)!;
@@ -168,4 +195,11 @@ it('la migración 0003 rellena tarjetas y préstamos solo cuando la pareja es in
 
   const rows = await db.select().from(s.entries).orderBy(s.entries.id);
   expect(rows.map((r) => r.loanId)).toEqual([id(101), id(101), null, null, null, null, null, null]);
+
+  // Otra pasada no aplica nada ni repite el relleno.
+  await db.update(s.bankAccounts).set({ chargeDay: 12 }).where(eq(s.bankAccounts.id, cardBbva));
+  await migrate(db, { migrationsFolder: './drizzle' });
+  expect(await applied()).toEqual(dates);
+  const [card] = await db.select().from(s.bankAccounts).where(eq(s.bankAccounts.id, cardBbva));
+  expect(card.chargeDay).toBe(12);
 });

@@ -49,6 +49,39 @@ export const verification = pgTable('verification', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
+// ---------- Acceso con email y contraseña ----------
+// Dispositivo, IP y código se guardan solo como HMAC (ver features/auth/server/hash.ts).
+export const authCodes = pgTable('auth_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: text('email').notNull(),
+  deviceHash: text('device_hash').notNull(),
+  ipHash: text('ip_hash').notNull(),
+  knownDevice: boolean('known_device').notNull(),
+  codeHash: text('code_hash').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (t) => [
+  index('auth_codes_email_device').on(t.email, t.deviceHash, t.createdAt),
+  index('auth_codes_device').on(t.deviceHash, t.createdAt),
+  index('auth_codes_ip').on(t.ipHash, t.createdAt),
+]);
+
+export const authFailures = pgTable('auth_failures', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: text('email').notNull(),
+  deviceHash: text('device_hash').notNull(),
+  knownDevice: boolean('known_device').notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (t) => [index('auth_failures_email').on(t.email, t.createdAt)]);
+
+export const authDevices = pgTable('auth_devices', {
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  deviceHash: text('device_hash').notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (t) => [unique('auth_devices_user_device').on(t.userId, t.deviceHash)]);
+
 // ---------- Dominio ----------
 export const bankAccountType = pgEnum('bank_account_type', ['checking', 'savings', 'joint', 'credit_card', 'investment']);
 export const itemKind = pgEnum('item_kind', ['income', 'expense']);

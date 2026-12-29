@@ -12,6 +12,7 @@ Calculadora mensual de presupuesto personal. Cada mes se genera solo copiando el
 
 - Dos usuarios (Jose y su pareja), cada uno con datos totalmente aislados. Nada compartido.
 - Login con Google vía **Better Auth** (adaptador Drizzle sobre Neon). Solo emails de `ALLOWED_EMAILS` (variable de entorno) pueden entrar: se valida en el hook `databaseHooks.user.create.before` y en cada inicio de sesión.
+- Además se entra con email y contraseña, en la misma cuenta que Google: [Entrar con email y contraseña](2026-12-28-login-contrasena-design.md).
 - Todas las consultas filtran por `user_id` de la sesión (en servidor, nunca desde el cliente).
 
 ## 3. Stack

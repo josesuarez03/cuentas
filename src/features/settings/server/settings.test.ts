@@ -76,6 +76,23 @@ describe('getSettings', () => {
     expect(await month('2027-06')).toBe('2027-04');
   });
 
+  it('dice cómo entra el usuario, solo con sus filas y sin mandar el hash', async () => {
+    const other = await createFixture(db, 'u2');
+    const account = (id: string, userId: string, providerId: string, password?: string) =>
+      db.insert(s.account).values({ id, accountId: id, providerId, userId, password, accessToken: `token-${id}` });
+    await account('g2', other.userId, 'google');
+    await account('c2', other.userId, 'credential', 'hash-ajeno');
+    const [{ email }] = await db.select({ email: s.user.email }).from(s.user).where(eq(s.user.id, f.userId));
+
+    expect((await getSettings(db, f.userId)).access).toEqual({ email, hasPassword: false, hasGoogle: false });
+    await account('g1', f.userId, 'google');
+    expect((await getSettings(db, f.userId)).access).toEqual({ email, hasPassword: false, hasGoogle: true });
+    await account('c1', f.userId, 'credential', 'hash-propio');
+    const view = await getSettings(db, f.userId);
+    expect(view.access).toEqual({ email, hasPassword: true, hasGoogle: true });
+    expect(JSON.stringify(view)).not.toMatch(/hash-|token-/);
+  });
+
   it('crea las preferencias al leerlas y guarda los cambios solo para ese usuario', async () => {
     const other = await createFixture(db, 'u2');
     expect(await getPreferences(db, f.userId)).toEqual({ emailNotifications: true, pushNotifications: false });
