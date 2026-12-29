@@ -43,7 +43,7 @@ const catalog: Catalog = {
 const expense = (over: Partial<EntryView> & Pick<EntryView, 'id'>) =>
   entryView({ amountCents: 3000, categoryId: 'piso', categoryName: 'Piso', accountId: 'bbva', ...over });
 const deleted: DeletedEntry = {
-  yearMonth: YM, kind: 'expense', name: 'Gym', amountCents: 3000, categoryId: 'piso', accountId: 'bbva',
+  id: 'e1', yearMonth: YM, kind: 'expense', name: 'Gym', amountCents: 3000, categoryId: 'piso', accountId: 'bbva',
   status: null, confirmedAt: null, createdAt: '2027-01-02T10:00:00.000Z',
 };
 

@@ -14,7 +14,7 @@ vi.mock('@/features/month/server/actions', () => ({}));
 vi.mock('@/features/cards/server/actions', () => ({ createPurchaseAction: vi.fn() }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-const input = { accountId: 'visa', categoryId: 'ropa', name: 'Zapatillas', purchaseDate: '2027-01-10', totalCents: 6000, installments: 1 };
+const input = { id: 'c1', accountId: 'visa', categoryId: 'ropa', name: 'Zapatillas', purchaseDate: '2027-01-10', totalCents: 6000, installments: 1 };
 const keys = [['month', '2027-01'], ['month', '2027-02'], wealthKey, settingsKey];
 
 function setup() {

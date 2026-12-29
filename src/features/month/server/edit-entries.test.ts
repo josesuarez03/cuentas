@@ -4,6 +4,7 @@ import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
+import { ALREADY_SAVED } from '@/features/month/save-error';
 import { deleteEntry, restoreEntry, updateEntry, type EntryPatch } from './edit-entries';
 import { addOneOffEntry, ClosedMonthError, confirmIncome, NotFoundError } from './entries';
 import { lendMoney, markLoanRepaid } from './loans';
@@ -192,13 +193,25 @@ describe('deleteEntry y restoreEntry', () => {
     const before = await byId(id);
     const deleted = await deleteEntry(db, f.userId, id, 'month');
     expect(deleted).toEqual({
-      yearMonth: '2027-01', kind: 'income', name: 'Bizum', amountCents: 2000,
+      id, yearMonth: '2027-01', kind: 'income', name: 'Bizum', amountCents: 2000,
       categoryId: f.categories.ingresos, accountId: f.accounts.principal,
       status: 'confirmed', confirmedAt: '2027-01-04T10:00:00.000Z', createdAt: '2027-01-03T10:00:00.000Z',
     });
     expect(await byId(id)).toBeUndefined();
     await restoreEntry(db, f.userId, deleted!);
-    expect(await get('2027-01', 'Bizum')).toEqual({ ...before, id: expect.any(String) });
+    expect(await get('2027-01', 'Bizum')).toEqual(before);
+  });
+
+  it('deshacer dos veces, o a la vez, restaura una sola partida; si ya se ha editado, no lo da por bueno', async () => {
+    await open('2027-01');
+    const id = await addDinner();
+    const deleted = (await deleteEntry(db, f.userId, id, 'month'))!;
+    await Promise.all([restoreEntry(db, f.userId, deleted), restoreEntry(db, f.userId, deleted)]);
+    await restoreEntry(db, f.userId, deleted);
+    expect(await db.select().from(s.entries).where(eq(s.entries.name, 'Cena'))).toHaveLength(1);
+    await edit('2027-01', 'Cena', { amountCents: 4500 });
+    await expect(restoreEntry(db, f.userId, deleted)).rejects.toThrow(new RangeError(ALREADY_SAVED));
+    expect((await byId(id)).amountCents).toBe(4500);
   });
 
   it('restaurar rechaza una categoría o cuenta ajena y un mes cerrado', async () => {

@@ -1,8 +1,9 @@
 import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { ALREADY_SAVED } from '@/features/month/save-error';
 import { addMonths, type YearMonth } from '@/lib/year-month';
-import { findMonth, openMonthsFrom } from './months';
+import { findMonth, lockUser, openMonthsFrom } from './months';
 
 export class NotFoundError extends Error {}
 export class ClosedMonthError extends Error {}
@@ -73,6 +74,8 @@ export async function confirmIncome(db: Db, userId: string, entryId: string, amo
 }
 
 export interface NewOneOffEntry {
+  /** Lo pone el cliente, para que repetir el envío no cree otra. */
+  id?: string;
   yearMonth: string;
   kind: 'income' | 'expense';
   name: string;
@@ -81,28 +84,59 @@ export interface NewOneOffEntry {
   amountCents: number;
 }
 
-export async function addOneOffEntry(db: Db, userId: string, input: NewOneOffEntry): Promise<string> {
-  assertAmount(input.amountCents);
-  const month = await openMonth(db, userId, input.yearMonth);
-  const [category] = await db.select({ id: s.categories.id }).from(s.categories)
-    .where(and(eq(s.categories.id, input.categoryId), eq(s.categories.userId, userId)));
-  const [account] = await db.select({ type: s.bankAccounts.type }).from(s.bankAccounts)
-    .where(and(eq(s.bankAccounts.id, input.accountId), eq(s.bankAccounts.userId, userId)));
-  if (!category || !account) throw new NotFoundError('Categoría o cuenta no encontrada');
-  if (account.type === 'credit_card') throw new RangeError('Las tarjetas solo admiten compras.');
+/** El id ya existe y no es del usuario. */
+export const ID_REJECTED = 'No se ha podido guardar. Cierra y vuelve a intentarlo.';
 
-  const [created] = await db.insert(s.entries).values({
-    monthId: month.id,
-    recurringItemId: null,
-    kind: input.kind,
-    name: input.name,
-    categoryId: input.categoryId,
-    accountId: input.accountId,
-    amountCents: input.amountCents,
-    status: input.kind === 'income' ? 'confirmed' : null,
-    confirmedAt: input.kind === 'income' ? new Date() : null,
-  }).returning({ id: s.entries.id });
-  return created.id;
+/** Si un intento anterior con este id sí se guardó. Con el usuario bloqueado: así no hay otro a la vez. */
+async function entryAlreadySaved(db: Db, userId: string, id: string, sent: NewOneOffEntry): Promise<boolean> {
+  const [stored] = await db.select({
+    yearMonth: s.months.yearMonth, kind: s.entries.kind, name: s.entries.name,
+    categoryId: s.entries.categoryId, accountId: s.entries.accountId, amountCents: s.entries.amountCents,
+  })
+    .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .where(and(eq(s.entries.id, id), eq(s.months.userId, userId)));
+  if (stored) {
+    if ((Object.keys(stored) as (keyof typeof stored)[]).every((key) => stored[key] === sent[key])) return true;
+    throw new RangeError(ALREADY_SAVED);
+  }
+  // Se guardó como compra y se reintenta con otra cuenta.
+  const [purchase] = await db.select({ id: s.cardPurchases.id }).from(s.cardPurchases)
+    .where(and(eq(s.cardPurchases.id, id), eq(s.cardPurchases.userId, userId)));
+  if (purchase) throw new RangeError(ALREADY_SAVED);
+  return false;
+}
+
+type EntryValues = Omit<typeof s.entries.$inferInsert, 'id' | 'monthId'>;
+
+/** Crea una partida suelta en un mes abierto. Repetirla con el mismo id y los mismos datos no hace nada. */
+export async function insertEntryOnce(
+  db: Db, userId: string, sent: NewOneOffEntry, check: (tx: Db) => Promise<void>, extra: Partial<EntryValues>,
+): Promise<string> {
+  const { id, yearMonth, kind, name, categoryId, accountId, amountCents } = sent;
+  assertAmount(amountCents);
+  return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    if (id && await entryAlreadySaved(tx, userId, id, sent)) return id;
+    const month = await openMonth(tx, userId, yearMonth);
+    await check(tx);
+    const [created] = await tx.insert(s.entries)
+      .values({ id, monthId: month.id, kind, name, categoryId, accountId, amountCents, ...extra })
+      .onConflictDoNothing({ target: s.entries.id }).returning({ id: s.entries.id });
+    if (!created) throw new RangeError(ID_REJECTED);
+    return created.id;
+  });
+}
+
+export async function addOneOffEntry(db: Db, userId: string, input: NewOneOffEntry): Promise<string> {
+  const isIncome = input.kind === 'income';
+  return insertEntryOnce(db, userId, input, async (tx) => {
+    const [category] = await tx.select({ id: s.categories.id }).from(s.categories)
+      .where(and(eq(s.categories.id, input.categoryId), eq(s.categories.userId, userId)));
+    const [account] = await tx.select({ type: s.bankAccounts.type }).from(s.bankAccounts)
+      .where(and(eq(s.bankAccounts.id, input.accountId), eq(s.bankAccounts.userId, userId)));
+    if (!category || !account) throw new NotFoundError('Categoría o cuenta no encontrada');
+    if (account.type === 'credit_card') throw new RangeError('Las tarjetas solo admiten compras.');
+  }, { status: isIncome ? 'confirmed' : null, confirmedAt: isIncome ? new Date() : null });
 }
 
 export async function setSavingsSplit(

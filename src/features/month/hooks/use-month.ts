@@ -153,7 +153,7 @@ export function useDeleteEntry(ym: string, onDeleted: (entry: EntryView, deleted
   );
 }
 
-/** Sin cambio optimista: la partida vuelve con otro id. */
+/** Sin cambio optimista. */
 export function useRestoreEntry(ym: string) {
   return useMonthMutation(
     ym,

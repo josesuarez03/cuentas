@@ -2,8 +2,9 @@ import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { ALREADY_SAVED } from '@/features/month/save-error';
 import { updateEntry } from '@/features/month/server/edit-entries';
-import { ClosedMonthError, NotFoundError } from '@/features/month/server/entries';
+import { addOneOffEntry, ClosedMonthError, ID_REJECTED, NotFoundError } from '@/features/month/server/entries';
 import { reopenMonth } from '@/features/month/server/lifecycle';
 import { ensureMonth } from '@/features/month/server/months';
 import { createTestDb } from '@/test/db';
@@ -31,7 +32,7 @@ const shoes = (over: Partial<PurchaseInput> = {}): PurchaseInput => ({
 });
 const dinner = (over: Partial<PurchaseInput> = {}) =>
   shoes({ name: 'Cena', purchaseDate: '2026-12-30', totalCents: 5000, installments: 1, ...over });
-const create = (input: PurchaseInput, at = now) => createPurchase(db, f.userId, input, at);
+const create = (input: PurchaseInput & { id?: string }, at = now) => createPurchase(db, f.userId, input, at);
 const open = async (...yms: string[]) => { for (const ym of yms) await ensureMonth(db, f.userId, ym); };
 const close = async (ym: string) => {
   await open(ym);
@@ -122,6 +123,44 @@ describe('createPurchase', () => {
     await db.update(s.bankAccounts).set({ chargeDay: null }).where(eq(s.bankAccounts.id, f.accounts.tarjeta));
     await create(dinner());
     expect((await installments())[0].chargeOn).toBe('2027-01-05');
+  });
+});
+
+describe('createPurchase repetida con el mismo id', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+
+  it('igual: una sola compra y sin error, también a la vez', async () => {
+    expect(await Promise.all([1, 2, 3].map(() => create({ ...dinner(), id })))).toEqual([id, id, id]);
+    expect(await create({ ...dinner(), id })).toBe(id);
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 5000]]);
+    expect(await purchases()).toHaveLength(1);
+  });
+
+  it('con otros datos: dice que ya estaba guardada y no la cambia', async () => {
+    await create({ ...dinner(), id });
+    for (const over of [
+      { name: 'Comida' }, { totalCents: 5001 }, { installments: 2 }, { purchaseDate: '2026-12-31' }, { categoryId: f.categories.suscripciones },
+    ]) {
+      await expect(create({ ...dinner(over), id })).rejects.toThrow(new RangeError(ALREADY_SAVED));
+    }
+    expect(await cardEntries()).toEqual([['2027-01', 'Cena', 1, 5000]]);
+  });
+
+  it('si se guardó como gasto puntual y se reintenta con la tarjeta, no crea la compra', async () => {
+    await addOneOffEntry(db, f.userId, {
+      id, yearMonth: '2027-01', kind: 'expense', name: 'Cena', categoryId: f.categories.piso, accountId: f.accounts.principal, amountCents: 5000,
+    });
+    await expect(create({ ...dinner(), id })).rejects.toThrow(new RangeError(ALREADY_SAVED));
+    expect(await purchases()).toEqual([]);
+  });
+
+  it('un id de otro usuario se rechaza sin decir que existe', async () => {
+    const other = await createFixture(db, 'u2');
+    await create({ ...dinner(), id });
+    const mine = { ...dinner({ accountId: other.accounts.tarjeta, categoryId: other.categories.piso, installments: 3 }), id };
+    await expect(createPurchase(db, other.userId, mine, now)).rejects.toThrow(new RangeError(ID_REJECTED));
+    expect(await purchases()).toMatchObject([{ userId: f.userId }]);
+    expect(await installments()).toHaveLength(1);
   });
 });
 

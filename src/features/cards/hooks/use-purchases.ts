@@ -47,7 +47,7 @@ function confirmOtherMonth({ input, chargeDay }: NewPurchase, ym: string) {
 }
 
 export function useCreatePurchase(ym: string) {
-  return usePurchaseMutation(ym, ({ input }: NewPurchase) => createPurchaseAction(input), confirmOtherMonth);
+  return usePurchaseMutation(ym, ({ input }: NewPurchase & { input: { id: string } }) => createPurchaseAction(input), confirmOtherMonth);
 }
 
 export function useConvertEntryToPurchase(ym: string) {

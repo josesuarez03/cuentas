@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { createPurchaseAction } from '@/features/cards/server/actions';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { addOneOffEntryAction } from '@/features/month/server/actions';
-import { SAVE_ERROR } from '@/features/month/save-error';
+import { ALREADY_SAVED, SAVE_ERROR } from '@/features/month/save-error';
 import { EntryForm } from './entry-form';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -98,7 +98,7 @@ describe('EntryForm: compra con tarjeta', () => {
     await split();
     await userEvent.type(box('Número de cuotas'), '3');
     await press('Añadir');
-    expect(createPurchaseAction).toHaveBeenCalledExactlyOnceWith({ ...input, installments: 3 });
+    expect(createPurchaseAction).toHaveBeenCalledExactlyOnceWith({ ...input, installments: 3, id: expect.any(String) });
     expect(addOneOffEntryAction).not.toHaveBeenCalled();
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
   });
@@ -117,7 +117,7 @@ describe('EntryForm: compra con tarjeta', () => {
     answer({ ok: true });
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
     fireEvent.click(button);
-    expect(createPurchaseAction).toHaveBeenCalledExactlyOnceWith(input);
+    expect(createPurchaseAction).toHaveBeenCalledExactlyOnceWith({ ...input, id: expect.any(String) });
   });
 
   it('si cuenta en otro mes, lo confirma; si no, no dice nada', async () => {
@@ -237,6 +237,47 @@ describe('EntryForm: compra con tarjeta', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Categoría no válida'));
     expect(createPurchaseAction).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('button', { name: 'Añadir' })).toBeTruthy();
+  });
+
+  it.each([
+    ['compra', 'Tarjeta BBVA', createPurchaseAction], ['puntual', 'BBVA', addOneOffEntryAction],
+  ] as const)('%s: al reintentar lleva el mismo id, aunque se edite; tras guardar, otro', async (_, account, action) => {
+    const mocked = vi.mocked(action as typeof addOneOffEntryAction);
+    const ids = () => mocked.mock.calls.map(([sent]) => sent.id);
+    mocked.mockRejectedValueOnce(new Error('red')).mockResolvedValueOnce({ ok: false, error: ALREADY_SAVED });
+    const onDone = show();
+    await fill();
+    await choose('Cuenta', account);
+    await press('Añadir');
+    await userEvent.type(box('Nombre'), 'azules');
+    await press(await screen.findByRole('button', { name: 'Reintentar' }).then((b) => b.textContent!));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(ALREADY_SAVED));
+    expect(onDone).not.toHaveBeenCalled();
+    await press('Añadir');
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(ids()).toHaveLength(3);
+    expect(new Set(ids()).size).toBe(1);
+    expect(ids()[0]).toMatch(/^[0-9a-f-]{36}$/);
+
+    cleanup();
+    show();
+    await fill();
+    await choose('Cuenta', account);
+    await press('Añadir');
+    await waitFor(() => expect(ids()).toHaveLength(4));
+    expect(ids()[3]).not.toBe(ids()[0]);
+  });
+
+  it('un gasto puntual que ya estaba guardado refresca el mes para que se vea', async () => {
+    vi.mocked(addOneOffEntryAction).mockResolvedValue({ ok: false, error: ALREADY_SAVED });
+    const spy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    show();
+    await fill();
+    await choose('Cuenta', 'BBVA');
+    await press('Añadir');
+    expect((await screen.findByRole('alert')).textContent).toBe(ALREADY_SAVED);
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['month', '2027-01'] });
+    spy.mockRestore();
   });
 
   it('en «Ingreso» no se ofrecen tarjetas', async () => {

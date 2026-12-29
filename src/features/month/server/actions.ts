@@ -21,11 +21,12 @@ const patchSchema = z.object({
 });
 
 const newEntrySchema = patchSchema.extend({
+  id: z.uuid(),
   yearMonth: z.string().refine(isYearMonth),
   kind: z.enum(['income', 'expense']),
 });
 
-export async function addOneOffEntryAction(input: NewOneOffEntry): Promise<ActionResult> {
+export async function addOneOffEntryAction(input: NewOneOffEntry & { id: string }): Promise<ActionResult> {
   const user = await requireUser();
   const parsed = newEntrySchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Revisa los datos de la partida.' };

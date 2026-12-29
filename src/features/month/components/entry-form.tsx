@@ -2,7 +2,7 @@
 
 import { useForm } from '@tanstack/react-form';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { chargeDayOf, PurchaseFields, termsProblem, todayTerms, toPurchaseInput } from '@/features/cards/components/purchase-fields';
 import { isDateError } from '@/features/cards/domain/date-error';
 import { useCreatePurchase } from '@/features/cards/hooks/use-purchases';
@@ -25,6 +25,16 @@ export function EntryForm({ ym, kind, catalog, onDone, onCardChosen }: {
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const purchase = useCreatePurchase(ym);
+  /** El de la partida o la compra que se crea. Un reintento lo repite, y así el servidor sabe si ya la guardó. */
+  const id = useRef<string | null>(null);
+  const saved = () => {
+    id.current = null;
+    onDone();
+  };
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ['month', ym] }),
+    qc.invalidateQueries({ queryKey: wealthKey }),
+  ]);
   // Una compra con tarjeta es siempre un gasto.
   const accounts = catalog.accounts.filter((a) => kind === 'expense' || a.chargeDay === null);
 
@@ -40,13 +50,15 @@ export function EntryForm({ ym, kind, catalog, onDone, onCardChosen }: {
     canSubmitWhenInvalid: true,
     onSubmit: async ({ value }) => {
       setError(null);
+      id.current ??= crypto.randomUUID();
       const chargeDay = chargeDayOf(catalog, value.accountId);
       if (chargeDay !== null) {
-        await purchase.save({ input: toPurchaseInput(value), chargeDay }, onDone);
+        await purchase.save({ input: { ...toPurchaseInput(value), id: id.current }, chargeDay }, saved);
         return;
       }
       try {
         const result = await addOneOffEntryAction({
+          id: id.current,
           yearMonth: ym,
           kind,
           name: value.name.trim(),
@@ -56,14 +68,12 @@ export function EntryForm({ ym, kind, catalog, onDone, onCardChosen }: {
         });
         if (!result.ok) {
           setError(result.error);
+          void refresh(); // puede que ya estuviera guardada
           return;
         }
-        await Promise.all([
-          qc.invalidateQueries({ queryKey: ['month', ym] }),
-          qc.invalidateQueries({ queryKey: wealthKey }),
-        ]);
+        await refresh();
         form.reset();
-        onDone();
+        saved();
       } catch {
         setError(SAVE_ERROR);
       }

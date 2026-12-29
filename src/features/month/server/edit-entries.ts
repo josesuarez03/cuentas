@@ -6,11 +6,12 @@ import { cardChargeDays } from '@/features/cards/server/purchases';
 import { assertRefs } from '@/features/settings/server/templates';
 import { todayIso } from '@/lib/iso-date';
 import { addMonths, type YearMonth } from '@/lib/year-month';
-import { assertAmount, ClosedMonthError, NotFoundError, notConfirmed, openMonth, propagateAmount } from './entries';
+import { assertAmount, ClosedMonthError, insertEntryOnce, NotFoundError, notConfirmed, propagateAmount } from './entries';
 import { openMonthsFrom } from './months';
 
 export interface EntryPatch { name: string; amountCents: number; categoryId: string; accountId: string }
 export interface DeletedEntry extends EntryPatch {
+  id: string;
   yearMonth: YearMonth;
   kind: 'income' | 'expense';
   status: 'pending' | 'confirmed' | null;
@@ -129,23 +130,19 @@ export async function deleteEntry(
       return null;
     }
     return {
-      yearMonth, kind, name, amountCents, categoryId, accountId, status,
+      id: entryId, yearMonth, kind, name, amountCents, categoryId, accountId, status,
       confirmedAt: confirmedAt?.toISOString() ?? null,
       createdAt: createdAt.toISOString(),
     };
   });
 }
 
+/** Vuelve con el id que tenía. */
 export async function restoreEntry(db: Db, userId: string, snapshot: DeletedEntry): Promise<void> {
-  const { yearMonth, kind, name, amountCents, categoryId, accountId, status, confirmedAt, createdAt } = snapshot;
-  assertAmount(amountCents);
-  await db.transaction(async (tx) => {
-    const month = await openMonth(tx, userId, yearMonth);
-    await assertRefs(tx, userId, kind, categoryId, accountId);
-    await tx.insert(s.entries).values({
-      monthId: month.id, kind, name, amountCents, categoryId, accountId, status,
-      confirmedAt: confirmedAt ? new Date(confirmedAt) : null,
-      createdAt: new Date(createdAt),
-    });
+  const { kind, categoryId, accountId, status, confirmedAt, createdAt } = snapshot;
+  await insertEntryOnce(db, userId, snapshot, (tx) => assertRefs(tx, userId, kind, categoryId, accountId), {
+    status,
+    confirmedAt: confirmedAt ? new Date(confirmedAt) : null,
+    createdAt: new Date(createdAt),
   });
 }

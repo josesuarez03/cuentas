@@ -25,6 +25,8 @@ const purchaseSchema = z.object({
   installments: z.number().int().min(1).max(MAX_INSTALLMENTS),
 });
 
+const newPurchaseSchema = purchaseSchema.extend({ id: z.uuid() });
+
 const entrySchema = z.object({
   name: z.string().trim().min(1).max(80),
   categoryId: z.uuid(),
@@ -56,9 +58,9 @@ export async function getPurchaseAction(
   }
 }
 
-export async function createPurchaseAction(input: PurchaseInput): Promise<ActionResult> {
+export async function createPurchaseAction(input: PurchaseInput & { id: string }): Promise<ActionResult> {
   const user = await requireUser();
-  const parsed = purchaseSchema.safeParse(input);
+  const parsed = newPurchaseSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: INVALID_PURCHASE };
   try {
     await createPurchase(db, user.id, parsed.data);

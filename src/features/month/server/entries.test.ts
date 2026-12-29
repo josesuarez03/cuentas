@@ -4,9 +4,13 @@ import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
+import { ALREADY_SAVED } from '@/features/month/save-error';
+import { createPurchase } from '@/features/cards/server/purchases';
 import { getCatalog } from '@/features/catalog/server/catalog';
 import { updateEntry } from './edit-entries';
-import { addOneOffEntry, ClosedMonthError, confirmIncome, NotFoundError, setSavingsSplit } from './entries';
+import {
+  addOneOffEntry, ClosedMonthError, confirmIncome, ID_REJECTED, NotFoundError, setSavingsSplit, type NewOneOffEntry,
+} from './entries';
 import { ensureMonth, getMonthView } from './months';
 
 let db: Db;
@@ -150,6 +154,50 @@ describe('addOneOffEntry', () => {
       yearMonth: '2026-10', kind: 'expense', name: 'Cena',
       categoryId: f.categories.piso, accountId: f.accounts.tarjeta, amountCents: 100,
     })).rejects.toThrow(new RangeError('Las tarjetas solo admiten compras.'));
+  });
+});
+
+describe('addOneOffEntry repetida con el mismo id', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const gift = (over: Partial<NewOneOffEntry> = {}): NewOneOffEntry => ({
+    id, yearMonth: '2026-10', kind: 'expense', name: 'Regalo', categoryId: f.categories.piso, accountId: f.accounts.principal, amountCents: 3500, ...over,
+  });
+  const saved = () => db.select().from(s.entries).where(eq(s.entries.id, id));
+
+  it('iguales: una sola partida y sin error, también a la vez o con el mes ya cerrado', async () => {
+    expect(await Promise.all([1, 2, 3].map(() => addOneOffEntry(db, f.userId, gift())))).toEqual([id, id, id]);
+    await db.update(s.months).set({ status: 'closed' });
+    expect(await addOneOffEntry(db, f.userId, gift())).toBe(id);
+    expect((await db.select().from(s.entries)).filter((e) => e.name === 'Regalo')).toHaveLength(1);
+  });
+
+  it('con otros datos: dice que ya estaba guardada y no la cambia', async () => {
+    await ensureMonth(db, f.userId, '2026-11');
+    await addOneOffEntry(db, f.userId, gift());
+    const changes: Partial<NewOneOffEntry>[] = [
+      { amountCents: 4000 }, { name: 'Libro' }, { categoryId: f.categories.suscripciones }, { accountId: f.accounts.trade }, { yearMonth: '2026-11' },
+    ];
+    for (const over of changes) {
+      await expect(addOneOffEntry(db, f.userId, gift(over))).rejects.toThrow(new RangeError(ALREADY_SAVED));
+    }
+    expect(await saved()).toMatchObject([{ name: 'Regalo', amountCents: 3500 }]);
+  });
+
+  it('si se guardó como compra y se reintenta con otra cuenta, no crea la partida', async () => {
+    await createPurchase(db, f.userId, {
+      id, accountId: f.accounts.tarjeta, categoryId: f.categories.piso, name: 'Regalo', purchaseDate: '2026-10-02', totalCents: 3500, installments: 1,
+    }, new Date('2026-10-03T12:00:00Z'));
+    await expect(addOneOffEntry(db, f.userId, gift())).rejects.toThrow(new RangeError(ALREADY_SAVED));
+    expect(await saved()).toEqual([]);
+  });
+
+  it('un id de otro usuario se rechaza sin decir que existe', async () => {
+    const other = await createFixture(db, 'u2');
+    await ensureMonth(db, other.userId, '2026-10');
+    await addOneOffEntry(db, f.userId, gift());
+    const attempt = addOneOffEntry(db, other.userId, gift({ categoryId: other.categories.piso, accountId: other.accounts.principal }));
+    await expect(attempt).rejects.toThrow(new RangeError(ID_REJECTED));
+    expect(await saved()).toMatchObject([{ categoryId: f.categories.piso }]);
   });
 });
 

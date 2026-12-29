@@ -1,7 +1,8 @@
 import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { assertAmount, ClosedMonthError, NotFoundError } from '@/features/month/server/entries';
+import { ALREADY_SAVED } from '@/features/month/save-error';
+import { assertAmount, ClosedMonthError, ID_REJECTED, NotFoundError } from '@/features/month/server/entries';
 import { lockUser } from '@/features/month/server/months';
 import { assertRefs } from '@/features/settings/server/templates';
 import { todayIso, type IsoDate } from '@/lib/iso-date';
@@ -112,12 +113,34 @@ async function insertInstallments(
   }
 }
 
-export async function createPurchase(db: Db, userId: string, input: PurchaseInput, now: Date = new Date()): Promise<string> {
+/** Si un intento anterior con este id sí se guardó. Con el usuario bloqueado: así no hay otro a la vez. */
+async function purchaseAlreadySaved(db: Db, userId: string, id: string, input: PurchaseInput): Promise<boolean> {
+  const [stored] = await db.select().from(s.cardPurchases).where(and(eq(s.cardPurchases.id, id), eq(s.cardPurchases.userId, userId)));
+  if (stored) {
+    const sent = purchaseValues(input);
+    const { installments } = await findPurchase(db, userId, id);
+    const same = (Object.keys(sent) as (keyof typeof sent)[]).every((key) => stored[key] === sent[key]);
+    if (same && totalOf(installments) === input.totalCents) return true;
+    throw new RangeError(ALREADY_SAVED);
+  }
+  // Se guardó como gasto puntual y se reintenta con la tarjeta.
+  const [entry] = await db.select({ id: s.entries.id }).from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .where(and(eq(s.entries.id, id), eq(s.months.userId, userId)));
+  if (entry) throw new RangeError(ALREADY_SAVED);
+  return false;
+}
+
+/** El `id` lo pone el cliente: repetirla con el mismo y los mismos datos no hace nada. */
+export async function createPurchase(
+  db: Db, userId: string, { id, ...input }: PurchaseInput & { id?: string }, now: Date = new Date(),
+): Promise<string> {
   return db.transaction(async (tx) => {
     await lockUser(tx, userId);
+    if (id && await purchaseAlreadySaved(tx, userId, id, input)) return id;
     const schedule = await scheduleFor(tx, userId, input, now);
-    const [purchase] = await tx.insert(s.cardPurchases).values({ userId, ...purchaseValues(input) })
-      .returning({ id: s.cardPurchases.id });
+    const [purchase] = await tx.insert(s.cardPurchases).values({ id, userId, ...purchaseValues(input) })
+      .onConflictDoNothing({ target: s.cardPurchases.id }).returning({ id: s.cardPurchases.id });
+    if (!purchase) throw new RangeError(ID_REJECTED);
     await insertInstallments(tx, userId, purchase.id, schedule, now);
     return purchase.id;
   });
