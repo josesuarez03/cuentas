@@ -1,9 +1,11 @@
 'use client';
 
 import { useForm } from '@tanstack/react-form';
+import { useState } from 'react';
 import {
-  chargeDayOf, installmentsOf, isDateError, PurchaseFields, termsProblem, todayTerms,
+  CARD_DESCRIPTION, chargeDayOf, PurchaseFields, termsProblem, todayTerms, toPurchaseInput,
 } from '@/features/cards/components/purchase-fields';
+import { isDateError } from '@/features/cards/domain/date-error';
 import { useConvertEntryToPurchase } from '@/features/cards/hooks/use-purchases';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import type { EntryView } from '@/features/month/domain/month-view';
@@ -12,7 +14,7 @@ import { formatAmountInput, parseEuros } from '@/lib/money';
 import { FormSheet } from '@/shared/components/form-sheet';
 import { Button } from '@/shared/components/ui/button';
 import { useOnline } from '@/shared/hooks/use-online';
-import { amountProblem, categoryOptions, nameProblem, SelectField, SubmitButton, TextField } from './form-fields';
+import { amountProblem, BusyForm, categoryOptions, nameProblem, SelectField, SubmitButton, TextField } from './form-fields';
 
 const DESCRIPTIONS: Record<EntryView['origin'], string> = {
   one_off: 'Solo está en este mes.',
@@ -37,12 +39,13 @@ function accountOptions(entry: EntryView, catalog: Catalog) {
     .map((a) => ({ value: a.id, label: a.name }));
 }
 
-function EditEntryForm({ entry, catalog, ym, onSave, onClose }: {
+function EditEntryForm({ entry, catalog, ym, onSave, onClose, onCardChosen }: {
   entry: EntryView;
   catalog: Catalog;
   ym: string;
   onSave: (patch: EntryPatch) => void;
   onClose: () => void;
+  onCardChosen: (chosen: boolean) => void;
 }) {
   const online = useOnline();
   const isLoan = entry.origin === 'loan';
@@ -62,19 +65,17 @@ function EditEntryForm({ entry, catalog, ym, onSave, onClose }: {
     // El importe 0 solo vale si no es una compra: al cambiar de cuenta, su error se queda viejo.
     canSubmitWhenInvalid: true,
     onSubmit: async ({ value }) => {
+      const chargeDay = newChargeDay(value.accountId);
+      if (chargeDay !== null) {
+        await save({ entryId: entry.id, input: toPurchaseInput(value), chargeDay }, onClose);
+        return;
+      }
       const patch: EntryPatch = {
         name: value.name.trim(),
         amountCents: parseEuros(value.amount) ?? 0,
         categoryId: value.categoryId,
         accountId: value.accountId,
       };
-      const chargeDay = newChargeDay(value.accountId);
-      if (chargeDay !== null) {
-        const { amountCents: totalCents, ...details } = patch;
-        const input = { ...details, totalCents, purchaseDate: value.terms.purchaseDate, installments: installmentsOf(value.terms) ?? 1 };
-        await save({ entryId: entry.id, input, chargeDay }, onClose);
-        return;
-      }
       const changed = (Object.keys(patch) as (keyof EntryPatch)[]).some((key) => patch[key] !== entry[key]);
       if (changed) onSave(patch);
       onClose();
@@ -82,14 +83,7 @@ function EditEntryForm({ entry, catalog, ym, onSave, onClose }: {
   });
 
   return (
-    <form
-      noValidate
-      className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void form.handleSubmit();
-      }}
-    >
+    <BusyForm busy={busy} onSubmit={() => void form.handleSubmit()}>
       {!isLoan && (
         <form.Field name="name" validators={{ onSubmit: ({ value }) => nameProblem(value) }}>
           {(field) => <TextField field={field} label="Nombre" />}
@@ -109,10 +103,10 @@ function EditEntryForm({ entry, catalog, ym, onSave, onClose }: {
       {!isLoan && (
         <>
           <form.Field name="categoryId">
-            {(field) => <SelectField field={field} label="Categoría" emptyText="" options={categoryOptions(catalog, entry.kind === 'income' ? 'income' : 'expense', { id: entry.categoryId, name: entry.categoryName })} />}
+            {(field) => <SelectField field={field} label="Categoría" emptyText="" disabled={busy} options={categoryOptions(catalog, entry.kind === 'income' ? 'income' : 'expense', { id: entry.categoryId, name: entry.categoryName })} />}
           </form.Field>
           <form.Field name="accountId">
-            {(field) => <SelectField field={field} label="Cuenta" emptyText="Aún no tienes cuentas" options={accountOptions(entry, catalog)} />}
+            {(field) => <SelectField field={field} label="Cuenta" emptyText="Aún no tienes cuentas" disabled={busy} options={accountOptions(entry, catalog)} />}
           </form.Field>
         </>
       )}
@@ -125,7 +119,7 @@ function EditEntryForm({ entry, catalog, ym, onSave, onClose }: {
               {(field) => (
                 <PurchaseFields
                   field={field} chargeDay={chargeDay} totalCents={parseEuros(amount)}
-                  saveError={error} onEdited={clearError} movedFrom={ym}
+                  saveError={error} busy={busy} onEdited={clearError} movedFrom={ym} onShown={onCardChosen}
                 />
               )}
             </form.Field>
@@ -141,7 +135,7 @@ function EditEntryForm({ entry, catalog, ym, onSave, onClose }: {
           />
         )}
       </form.Subscribe>
-    </form>
+    </BusyForm>
   );
 }
 
@@ -156,15 +150,21 @@ export function EditEntrySheet({ open, entry, catalog, ym, onOpenChange, onSave,
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const online = useOnline();
+  const [cardChosen, setCardChosen] = useState(false);
   return (
     <FormSheet
       open={open}
       title={entry.locked ? entry.name : `Editar ${entry.name}`}
-      description={describe(entry)}
+      description={cardChosen ? CARD_DESCRIPTION : describe(entry)}
       onOpenChange={onOpenChange}
       onCloseAutoFocus={onCloseAutoFocus}
     >
-      {!entry.locked && <EditEntryForm key={entry.id} entry={entry} catalog={catalog} ym={ym} onSave={onSave} onClose={() => onOpenChange(false)} />}
+      {!entry.locked && (
+        <EditEntryForm
+          key={entry.id} entry={entry} catalog={catalog} ym={ym}
+          onSave={onSave} onClose={() => onOpenChange(false)} onCardChosen={setCardChosen}
+        />
+      )}
       {entry.deletable && (
         <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
           Eliminar

@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { convertEntryToPurchaseAction } from '@/features/cards/server/actions';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import type { EntryView } from '@/features/month/domain/month-view';
+import { SAVE_ERROR } from '@/features/month/save-error';
 import { entryView } from '@/test/month-view';
 import { EditEntrySheet } from './edit-entry-sheet';
 
@@ -240,6 +241,32 @@ describe('EditEntrySheet: pasar un puntual a la tarjeta', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(error);
     expect(field('Nombre').value).toBe('Gimnasio');
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('mientras se convierte no se puede tocar nada; si falla, se ve el error y se conserva lo escrito', async () => {
+    let fail!: (e: Error) => void;
+    vi.mocked(convertEntryToPurchaseAction).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    show(gym);
+    await choose('Cuenta', 'Visa');
+    await userEvent.click(button('Guardar'));
+    const date = screen.getByLabelText('Fecha de la compra') as HTMLInputElement;
+    await waitFor(() => expect(date.matches('fieldset:disabled *')).toBe(true));
+    await userEvent.type(date, '2027-01-04');
+    await userEvent.click(select('Cuenta'));
+    expect(screen.queryByRole('option')).toBeNull();
+    fail(new Error('red'));
+    expect((await screen.findByRole('alert')).textContent).toBe(SAVE_ERROR);
+    expect([date.value, select('Cuenta').textContent]).toEqual(['2027-01-10', 'Visa']);
+    expect(document.activeElement).toBe(button('Reintentar'));
+  });
+
+  it('con una tarjeta elegida, la descripción ya no dice que solo está en este mes', async () => {
+    show(gym);
+    expect(screen.getByRole('dialog', { description: 'Solo está en este mes.' })).toBeTruthy();
+    await choose('Cuenta', 'Visa');
+    expect(screen.getByRole('dialog', { description: 'La compra cuenta en el mes en que se cobra.' })).toBeTruthy();
+    await choose('Cuenta', 'BBVA');
+    expect(screen.getByRole('dialog', { description: 'Solo está en este mes.' })).toBeTruthy();
   });
 
   it('un puntual que ya estaba en una tarjeta se guarda como partida mientras no cambie de cuenta', async () => {

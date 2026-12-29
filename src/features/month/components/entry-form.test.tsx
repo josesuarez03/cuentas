@@ -157,6 +157,10 @@ describe('EntryForm: compra con tarjeta', () => {
     expect(text()).not.toContain('Se cobra');
     await press('Añadir');
     expect(screen.getByRole('alert').textContent).toBe(message);
+    expect(document.activeElement).toBe(date());
+    box('Nombre').focus();
+    await press('Añadir');
+    await waitFor(() => expect(document.activeElement).toBe(date()));
     expect(createPurchaseAction).not.toHaveBeenCalled();
   });
 
@@ -193,6 +197,34 @@ describe('EntryForm: compra con tarjeta', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     await press('Añadir');
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  });
+
+  it.each(['botón', 'Intro'])('mientras guarda no se puede tocar nada; si falla, se ve el error y el foco vuelve (%s)', async (how) => {
+    let fail!: (e: Error) => void;
+    vi.mocked(createPurchaseAction).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const onDone = show();
+    await fill();
+    await split();
+    await userEvent.type(box('Número de cuotas'), how === 'botón' ? '3' : '3{Enter}');
+    if (how === 'botón') await press('Añadir');
+    await waitFor(() => expect(date()!.matches('fieldset:disabled *')).toBe(true));
+    expect(document.activeElement).toBe(date()!.form);
+
+    const account = screen.getByRole('combobox', { name: 'Cuenta' }) as HTMLButtonElement;
+    const radios = screen.getAllByRole('radio') as HTMLButtonElement[];
+    expect([account, ...radios].map((b) => b.disabled)).toEqual([true, true, true]);
+    await userEvent.type(date()!, '2027-01-04');
+    await userEvent.type(box('Número de cuotas'), '9');
+    await userEvent.click(radios[0]);
+    await userEvent.click(account);
+    expect(screen.queryByRole('option')).toBeNull();
+
+    fail(new Error('red'));
+    expect((await screen.findByRole('alert')).textContent).toBe(SAVE_ERROR);
+    expect([date()!.value, box('Número de cuotas').value, box('Nombre').value, account.textContent]).toEqual(['2027-01-10', '3', ' Zapatillas ', 'Tarjeta BBVA']);
+    expect(account.disabled).toBe(false);
+    expect(document.activeElement).toBe(how === 'botón' ? screen.getByRole('button', { name: 'Reintentar' }) : box('Número de cuotas'));
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it('«Reintentar» solo sale si falla la conexión', async () => {

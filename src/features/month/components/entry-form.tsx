@@ -3,23 +3,23 @@
 import { useForm } from '@tanstack/react-form';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import {
-  chargeDayOf, installmentsOf, isDateError, PurchaseFields, termsProblem, todayTerms,
-} from '@/features/cards/components/purchase-fields';
+import { chargeDayOf, PurchaseFields, termsProblem, todayTerms, toPurchaseInput } from '@/features/cards/components/purchase-fields';
+import { isDateError } from '@/features/cards/domain/date-error';
 import { useCreatePurchase } from '@/features/cards/hooks/use-purchases';
 import { addOneOffEntryAction } from '@/features/month/server/actions';
 import { wealthKey } from '@/features/wealth/domain/types';
 import { SAVE_ERROR } from '@/features/month/save-error';
 import { parseEuros } from '@/lib/money';
 import type { Catalog } from '@/features/catalog/server/catalog';
-import { amountProblem, categoryOptions, nameProblem, SelectField, SubmitButton, TextField } from './form-fields';
+import { amountProblem, BusyForm, categoryOptions, nameProblem, SelectField, SubmitButton, TextField } from './form-fields';
 import { useOnline } from '@/shared/hooks/use-online';
 
-export function EntryForm({ ym, kind, catalog, onDone }: {
+export function EntryForm({ ym, kind, catalog, onDone, onCardChosen }: {
   ym: string;
   kind: 'income' | 'expense';
   catalog: Catalog;
   onDone: () => void;
+  onCardChosen?: (chosen: boolean) => void;
 }) {
   const online = useOnline();
   const qc = useQueryClient();
@@ -40,23 +40,19 @@ export function EntryForm({ ym, kind, catalog, onDone }: {
     canSubmitWhenInvalid: true,
     onSubmit: async ({ value }) => {
       setError(null);
-      const { categoryId, accountId, terms } = value;
-      const name = value.name.trim();
-      const cents = parseEuros(value.amount) ?? 0;
-      const chargeDay = chargeDayOf(catalog, accountId);
+      const chargeDay = chargeDayOf(catalog, value.accountId);
       if (chargeDay !== null) {
-        const input = { accountId, categoryId, name, purchaseDate: terms.purchaseDate, totalCents: cents, installments: installmentsOf(terms) ?? 1 };
-        await purchase.save({ input, chargeDay }, onDone);
+        await purchase.save({ input: toPurchaseInput(value), chargeDay }, onDone);
         return;
       }
       try {
         const result = await addOneOffEntryAction({
           yearMonth: ym,
           kind,
-          name,
-          categoryId,
-          accountId,
-          amountCents: cents,
+          name: value.name.trim(),
+          categoryId: value.categoryId,
+          accountId: value.accountId,
+          amountCents: parseEuros(value.amount) ?? 0,
         });
         if (!result.ok) {
           setError(result.error);
@@ -77,14 +73,7 @@ export function EntryForm({ ym, kind, catalog, onDone }: {
   const missing = accounts.length === 0 || !catalog.categories.some((c) => c.kind === kind);
 
   return (
-    <form
-      noValidate
-      className="flex flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void form.handleSubmit();
-      }}
-    >
+    <BusyForm busy={purchase.busy} onSubmit={() => void form.handleSubmit()} className="px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <form.Field name="name" validators={{ onSubmit: ({ value }) => nameProblem(value, 'Escribe un nombre, por ejemplo «Regalo de cumpleaños».') }}>
         {(field) => <TextField field={field} label="Nombre" />}
       </form.Field>
@@ -104,6 +93,7 @@ export function EntryForm({ ym, kind, catalog, onDone }: {
           <SelectField
             field={field}
             label="Categoría"
+            disabled={purchase.busy}
             emptyText={`Aún no tienes categorías de ${kind === 'income' ? 'ingreso' : 'gasto'}`}
             options={categoryOptions(catalog, kind)}
           />
@@ -111,7 +101,7 @@ export function EntryForm({ ym, kind, catalog, onDone }: {
       </form.Field>
 
       <form.Field name="accountId" validators={{ onSubmit: ({ value }) => (value ? undefined : 'Elige una cuenta.') }}>
-        {(field) => <SelectField field={field} label="Cuenta" emptyText="Aún no tienes cuentas" options={accounts.map((a) => ({ value: a.id, label: a.name }))} />}
+        {(field) => <SelectField field={field} label="Cuenta" emptyText="Aún no tienes cuentas" disabled={purchase.busy} options={accounts.map((a) => ({ value: a.id, label: a.name }))} />}
       </form.Field>
 
       <form.Subscribe selector={(state) => state.values}>
@@ -122,7 +112,7 @@ export function EntryForm({ ym, kind, catalog, onDone }: {
               {(field) => (
                 <PurchaseFields
                   field={field} chargeDay={chargeDay} totalCents={parseEuros(amount)}
-                  saveError={purchase.error} onEdited={purchase.clearError}
+                  saveError={purchase.error} busy={purchase.busy} onEdited={purchase.clearError} onShown={onCardChosen}
                 />
               )}
             </form.Field>
@@ -145,6 +135,6 @@ export function EntryForm({ ym, kind, catalog, onDone }: {
           </>
         )}
       </form.Subscribe>
-    </form>
+    </BusyForm>
   );
 }

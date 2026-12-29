@@ -2,16 +2,21 @@
 
 import type { AnyFieldApi } from '@tanstack/react-form';
 import { useEffect, useRef } from 'react';
+import { FUTURE_DATE, isDateError } from '@/features/cards/domain/date-error';
 import { chargeOnFor, describeCharge, MAX_INSTALLMENTS, otherMonthName, splitInstallments } from '@/features/cards/domain/schedule';
+import type { PurchaseInput } from '@/features/cards/server/purchases';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { ChoiceField } from '@/features/month/components/form-fields';
 import { todayIso, type IsoDate } from '@/lib/iso-date';
-import { formatEuros } from '@/lib/money';
+import { formatEuros, parseEuros } from '@/lib/money';
 import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 
 /** Cuándo y cómo se paga, tal como se escribe. */
 export interface PurchaseTerms { purchaseDate: IsoDate; split: boolean; count: string }
+
+/** Descripción de la hoja con una tarjeta elegida. */
+export const CARD_DESCRIPTION = 'La compra cuenta en el mes en que se cobra.';
 
 export const todayTerms = (): PurchaseTerms => ({ purchaseDate: todayIso(), split: false, count: '' });
 
@@ -28,7 +33,7 @@ export function installmentsOf({ split, count }: PurchaseTerms): number | null {
 
 function dateProblem(date: IsoDate): string | undefined {
   if (!date) return 'Elige la fecha de la compra.';
-  return date > todayIso() ? 'La fecha no puede ser futura.' : undefined;
+  return date > todayIso() ? FUTURE_DATE : undefined;
 }
 
 type TermsProblem = { date?: string; count?: string };
@@ -39,8 +44,17 @@ export function termsProblem(terms: PurchaseTerms): TermsProblem | undefined {
   return date || count ? { date, count } : undefined;
 }
 
-/** Los rechazos del servidor que se arreglan cambiando la fecha se enseñan junto a ella. */
-export const isDateError = (error: string | null) => error !== null && /\bfecha\b/.test(error);
+/** Lo escrito en el formulario, ya validado. */
+export const toPurchaseInput = (value: {
+  name: string; amount: string; categoryId: string; accountId: string; terms: PurchaseTerms;
+}): PurchaseInput => ({
+  accountId: value.accountId,
+  categoryId: value.categoryId,
+  name: value.name.trim(),
+  purchaseDate: value.terms.purchaseDate,
+  totalCents: parseEuros(value.amount) ?? 0,
+  installments: installmentsOf(value.terms) ?? 1,
+});
 
 function describeInstallments(totalCents: number, count: number): string {
   let amounts: number[];
@@ -56,16 +70,19 @@ function describeInstallments(totalCents: number, count: number): string {
 }
 
 /** Fecha, forma de pago y resultado de una compra con tarjeta. El campo guarda un `PurchaseTerms`. */
-export function PurchaseFields({ field, chargeDay, totalCents, saveError, onEdited, movedFrom }: {
+export function PurchaseFields({ field, chargeDay, totalCents, saveError, busy, onEdited, movedFrom, onShown }: {
   field: AnyFieldApi;
   chargeDay: number;
   /** `null` mientras no se entienda el importe. */
   totalCents: number | null;
   saveError: string | null;
+  busy: boolean;
   /** Al cambiar algo, el error del servidor ya no vale. */
   onEdited: () => void;
   /** Mes del que saldría la partida, para avisar si pasa a otro. */
   movedFrom?: string;
+  /** Dice si hay una tarjeta elegida, para la descripción de la hoja. Debe ser estable. */
+  onShown?: (shown: boolean) => void;
 }) {
   const terms = field.state.value as PurchaseTerms;
   const problem = field.state.meta.errors[0] as TermsProblem | undefined;
@@ -75,8 +92,14 @@ export function PurchaseFields({ field, chargeDay, totalCents, saveError, onEdit
 
   useEffect(() => {
     // El botón queda lejos de la fecha: sin esto, el error podría salir fuera de la pantalla.
-    if (isDateError(saveError)) dateRef.current?.focus();
-  }, [saveError]);
+    // `problem` es nuevo en cada intento, así que también vuelve si se repite el mismo error.
+    if (dateError && !busy) dateRef.current?.focus();
+  }, [dateError, problem, busy]);
+
+  useEffect(() => {
+    onShown?.(true);
+    return () => onShown?.(false);
+  }, [onShown]);
 
   const change = (patch: Partial<PurchaseTerms>) => {
     field.handleChange({ ...terms, ...patch });
@@ -109,6 +132,7 @@ export function PurchaseFields({ field, chargeDay, totalCents, saveError, onEdit
         value={terms.split ? 'split' : 'full'}
         options={[{ value: 'full', label: 'Pago completo' }, { value: 'split', label: 'Fraccionar' }]}
         onChange={(value) => change({ split: value === 'split' })}
+        disabled={busy}
       />
 
       {terms.split && (

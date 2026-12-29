@@ -6,6 +6,7 @@ import { lockUser } from '@/features/month/server/months';
 import { assertRefs } from '@/features/settings/server/templates';
 import { todayIso, type IsoDate } from '@/lib/iso-date';
 import { addMonths, currentYearMonth, formatMonthName, type YearMonth } from '@/lib/year-month';
+import { closedMonthText, FUTURE_DATE, missingMonthText } from '../domain/date-error';
 import { buildSchedule, DEFAULT_CHARGE_DAY, type ScheduledInstallment } from '../domain/schedule';
 
 export interface PurchaseInput {
@@ -69,7 +70,7 @@ async function scheduleFor(db: Db, userId: string, input: PurchaseInput, now: Da
   await assertRefs(db, userId, 'expense', input.categoryId, input.accountId);
   const chargeDay = (await cardChargeDays(db, userId)).get(input.accountId);
   if (chargeDay === undefined) throw new RangeError('Elige una tarjeta.');
-  if (input.purchaseDate > todayIso(now)) throw new RangeError('La fecha no puede ser futura.');
+  if (input.purchaseDate > todayIso(now)) throw new RangeError(FUTURE_DATE);
   return buildSchedule({ ...input, chargeDay });
 }
 
@@ -95,10 +96,10 @@ async function insertInstallments(
     const ym = monthOfCharge(schedule[0]);
     const status = statusOf.get(ym);
     if (status === 'closed') {
-      throw new ClosedMonthError(`${formatMonthName(ym)} está cerrado. Cambia la fecha o reabre el mes.`);
+      throw new ClosedMonthError(closedMonthText(formatMonthName(ym)));
     }
     if (status === undefined && ym < current) {
-      throw new RangeError(`${formatMonthName(ym)} no está en Kuadrix. Cambia la fecha.`);
+      throw new RangeError(missingMonthText(formatMonthName(ym)));
     }
   }
   await db.insert(s.cardInstallments).values(schedule.map((i) => {

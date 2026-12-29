@@ -167,6 +167,23 @@ describe('PurchaseSheet sin cobros', () => {
     expect(vi.mocked(updatePurchaseAction).mock.lastCall![1].name).toBe('Botas');
   });
 
+  it.each([['sin', inThree], ['con', charged]])('%s cobros: mientras guarda no se puede tocar nada', async (_, purchase) => {
+    let answer!: (r: { ok: false; error: string }) => void;
+    vi.mocked(updatePurchaseAction).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await show(purchase);
+    await retype('Nombre', 'Botas');
+    await press('Guardar');
+    const name = box('Nombre');
+    await waitFor(() => expect(name.matches('fieldset:disabled *')).toBe(true));
+    for (const select of screen.getAllByRole('combobox')) expect((select as HTMLButtonElement).disabled).toBe(true);
+    for (const radio of screen.queryAllByRole('radio')) expect((radio as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.type(name, ' rojas');
+    answer({ ok: false, error: 'Compra no encontrada' });
+    expect((await screen.findByRole('alert')).textContent).toBe('Compra no encontrada');
+    expect(name.value).toBe('Botas');
+    expect(document.activeElement).toBe(button('Guardar'));
+  });
+
   it('sin conexión no deja guardar ni eliminar', async () => {
     online.useOnline.mockReturnValue(false);
     await show(single);

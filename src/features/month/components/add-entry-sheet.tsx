@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CARD_DESCRIPTION } from '@/features/cards/components/purchase-fields';
 import type { PocketView } from '@/features/month/domain/month-view';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/components/ui/toggle-group';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/shared/components/ui/sheet';
@@ -33,6 +34,7 @@ export function AddEntrySheet({ open, onOpenChange, ym, catalog, pockets = [], i
 }) {
   const desktop = useMediaQuery(DESKTOP_QUERY);
   const [requested, setRequested] = useState<AddMode>(initialMode);
+  const [cardChosen, setCardChosen] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   // Al abrir se parte de `initialMode` en el mismo render, sin mostrar un instante el modo anterior.
   if (open !== wasOpen) {
@@ -57,7 +59,7 @@ export function AddEntrySheet({ open, onOpenChange, ym, catalog, pockets = [], i
       >
         <SheetHeader>
           <SheetTitle>Añadir al mes</SheetTitle>
-          <SheetDescription>{DESCRIPTIONS[mode]}</SheetDescription>
+          <SheetDescription>{cardChosen ? CARD_DESCRIPTION : DESCRIPTIONS[mode]}</SheetDescription>
         </SheetHeader>
         <ToggleGroup
           type="single"
@@ -83,7 +85,7 @@ export function AddEntrySheet({ open, onOpenChange, ym, catalog, pockets = [], i
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        {(mode === 'expense' || mode === 'income') && <EntryForm key={mode} ym={ym} kind={mode} catalog={catalog} onDone={done} />}
+        {(mode === 'expense' || mode === 'income') && <EntryForm key={mode} ym={ym} kind={mode} catalog={catalog} onDone={done} onCardChosen={setCardChosen} />}
         {mode === 'pocket' && <PocketExpenseForm ym={ym} pockets={pockets} defaultPocketId={initialPocketId} onDone={done} />}
         {mode === 'loan' && <LoanForm ym={ym} accounts={catalog.accounts} onDone={done} />}
       </SheetContent>

@@ -1,7 +1,7 @@
 'use client';
 
 import type { AnyFieldApi } from '@tanstack/react-form';
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { SAVE_ERROR } from '@/features/month/save-error';
 import { parseEuros } from '@/lib/money';
@@ -35,11 +35,13 @@ export function TextField({ field, label, inputMode }: { field: AnyFieldApi; lab
   );
 }
 
-export function SelectField({ field, label, options, emptyText }: {
+export function SelectField({ field, label, options, emptyText, disabled }: {
   field: AnyFieldApi;
   label: string;
   options: { value: string; label: string }[];
   emptyText: string;
+  /** Radix no hereda el `fieldset` desactivado. */
+  disabled?: boolean;
 }) {
   if (options.length === 0) {
     return (
@@ -63,6 +65,7 @@ export function SelectField({ field, label, options, emptyText }: {
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={field.name}>{label}</Label>
       <Select
+        disabled={disabled}
         value={field.state.value as string}
         onValueChange={(value) => field.handleChange(value)}
         onOpenChange={(open) => {
@@ -88,12 +91,13 @@ export function SelectField({ field, label, options, emptyText }: {
 }
 
 /** Dos opciones a la vista. Sin `value`, ninguna está elegida. */
-export function ChoiceField<T extends string>({ label, value, options, onChange, error }: {
+export function ChoiceField<T extends string>({ label, value, options, onChange, error, disabled }: {
   label: string;
   value: T | null;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
   error?: string | null;
+  disabled?: boolean;
 }) {
   const id = useId();
   return (
@@ -104,6 +108,7 @@ export function ChoiceField<T extends string>({ label, value, options, onChange,
         variant="outline"
         aria-labelledby={id}
         className="grid w-full grid-cols-2 gap-2"
+        disabled={disabled}
         value={value ?? ''}
         onValueChange={(next) => {
           // Radix permite deseleccionar (valor vacío): se ignora.
@@ -125,6 +130,45 @@ export function ChoiceField<T extends string>({ label, value, options, onChange,
       </ToggleGroup>
       {error && <p role="alert" className="text-[13px] text-alerta">{error}</p>}
     </div>
+  );
+}
+
+/**
+ * Formulario que no se puede tocar mientras guarda. El foco espera en el formulario y, si falla, vuelve a donde estaba.
+ */
+export function BusyForm({ busy, onSubmit, className, children }: {
+  busy: boolean;
+  onSubmit: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const origin = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const form = formRef.current!;
+    const active = document.activeElement;
+    if (busy) {
+      // Un control desactivado pierde el foco.
+      if (active === document.body || form.contains(active)) form.focus();
+    } else if (active === document.body || (form.contains(active) && !active!.matches('input, button'))) {
+      // Si ya está en un control es que un error lo ha llevado allí.
+      origin.current?.focus();
+    }
+  }, [busy]);
+  return (
+    <form
+      ref={formRef}
+      tabIndex={-1}
+      noValidate
+      className={cn('flex flex-col gap-4 outline-none', className)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        origin.current = document.activeElement as HTMLElement | null;
+        onSubmit();
+      }}
+    >
+      <fieldset disabled={busy} className="contents">{children}</fieldset>
+    </form>
   );
 }
 

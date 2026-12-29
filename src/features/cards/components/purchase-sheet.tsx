@@ -2,13 +2,14 @@
 
 import { useForm } from '@tanstack/react-form';
 import { useRef, useState } from 'react';
+import { isDateError } from '@/features/cards/domain/date-error';
 import {
   LOAD_ERROR, useDeletePurchase, usePurchase, useSaveChargedPurchase, useSavePurchase,
 } from '@/features/cards/hooks/use-purchases';
 import type { InstallmentScope, PurchaseDetail } from '@/features/cards/server/purchases';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import {
-  amountProblem, categoryOptions, ChoiceField, nameProblem, SelectField, SubmitButton, TextField,
+  amountProblem, BusyForm, categoryOptions, ChoiceField, nameProblem, SelectField, SubmitButton, TextField,
 } from '@/features/month/components/form-fields';
 import type { EntryView } from '@/features/month/domain/month-view';
 import { SaveError } from '@/features/month/hooks/use-month';
@@ -18,7 +19,7 @@ import { FormSheet } from '@/shared/components/form-sheet';
 import { Button } from '@/shared/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
 import { useOnline } from '@/shared/hooks/use-online';
-import { chargeDayOf, installmentsOf, isDateError, PurchaseFields, termsProblem, type PurchaseTerms } from './purchase-fields';
+import { chargeDayOf, PurchaseFields, termsProblem, toPurchaseInput, type PurchaseTerms } from './purchase-fields';
 
 type Installment = PurchaseDetail['installments'][number];
 
@@ -53,13 +54,12 @@ function UnchargedForm({ purchase, catalog, ym, onDone }: {
       } as PurchaseTerms,
     },
     onSubmit: async ({ value }) => {
-      const details = { name: value.name.trim(), categoryId: value.categoryId, accountId: value.accountId };
-      const cents = parseEuros(value.amount) ?? 0;
-      if (chargeDayOf(catalog, value.accountId) === null) {
-        await save({ patch: { ...details, amountCents: cents } }, onDone);
+      const input = toPurchaseInput(value);
+      if (chargeDayOf(catalog, input.accountId) === null) {
+        const { name, categoryId, accountId, totalCents: amountCents } = input;
+        await save({ patch: { name, categoryId, accountId, amountCents } }, onDone);
         return;
       }
-      const input = { ...details, totalCents: cents, purchaseDate: value.terms.purchaseDate, installments: installmentsOf(value.terms) ?? 1 };
       const changed = (Object.keys(input) as (keyof typeof input)[]).some((key) => input[key] !== current[key]);
       if (changed) await save({ input }, onDone);
       else onDone();
@@ -67,14 +67,7 @@ function UnchargedForm({ purchase, catalog, ym, onDone }: {
   });
 
   return (
-    <form
-      noValidate
-      className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void form.handleSubmit();
-      }}
-    >
+    <BusyForm busy={busy} onSubmit={() => void form.handleSubmit()}>
       <form.Field name="name" validators={{ onSubmit: ({ value }) => nameProblem(value) }}>
         {(field) => <TextField field={field} label="Nombre" />}
       </form.Field>
@@ -84,13 +77,13 @@ function UnchargedForm({ purchase, catalog, ym, onDone }: {
       <form.Field name="categoryId">
         {(field) => (
           <SelectField
-            field={field} label="Categoría" emptyText=""
+            field={field} label="Categoría" emptyText="" disabled={busy}
             options={categoryOptions(catalog, 'expense', { id: categoryId, name: purchase.categoryName })}
           />
         )}
       </form.Field>
       <form.Field name="accountId">
-        {(field) => <SelectField field={field} label="Cuenta" emptyText="" options={accounts.map((a) => ({ value: a.id, label: a.name }))} />}
+        {(field) => <SelectField field={field} label="Cuenta" emptyText="" disabled={busy} options={accounts.map((a) => ({ value: a.id, label: a.name }))} />}
       </form.Field>
 
       <form.Subscribe selector={(state) => state.values}>
@@ -101,7 +94,7 @@ function UnchargedForm({ purchase, catalog, ym, onDone }: {
           ) : (
             <form.Field name="terms" validators={{ onSubmit: ({ value }) => termsProblem(value) }}>
               {(field) => (
-                <PurchaseFields field={field} chargeDay={chargeDay} totalCents={parseEuros(values.amount)} saveError={error} onEdited={clearError} />
+                <PurchaseFields field={field} chargeDay={chargeDay} totalCents={parseEuros(values.amount)} saveError={error} busy={busy} onEdited={clearError} />
               )}
             </form.Field>
           );
@@ -116,7 +109,7 @@ function UnchargedForm({ purchase, catalog, ym, onDone }: {
           />
         )}
       </form.Subscribe>
-    </form>
+    </BusyForm>
   );
 }
 
@@ -153,21 +146,14 @@ function ChargedForm({ purchase, installment, catalog, ym, onDone }: {
   });
 
   return (
-    <form
-      noValidate
-      className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void form.handleSubmit();
-      }}
-    >
+    <BusyForm busy={busy} onSubmit={() => void form.handleSubmit()}>
       <form.Field name="name" validators={{ onSubmit: ({ value }) => nameProblem(value) }}>
         {(field) => <TextField field={field} label="Nombre" />}
       </form.Field>
       <form.Field name="categoryId">
         {(field) => (
           <SelectField
-            field={field} label="Categoría" emptyText=""
+            field={field} label="Categoría" emptyText="" disabled={busy}
             options={categoryOptions(catalog, 'expense', { id: purchase.categoryId, name: purchase.categoryName })}
           />
         )}
@@ -187,6 +173,7 @@ function ChargedForm({ purchase, installment, catalog, ym, onDone }: {
                 options={[{ value: 'one', label: 'Solo esta' }, { value: 'following', label: 'Esta y las siguientes' }]}
                 onChange={field.handleChange}
                 error={field.state.meta.errors[0]}
+                disabled={busy}
               />
             )}
           </form.Field>
@@ -195,7 +182,7 @@ function ChargedForm({ purchase, installment, catalog, ym, onDone }: {
       <form.Subscribe selector={(state) => state.isSubmitting}>
         {(submitting) => <SubmitButton label="Guardar" busyLabel="Guardando…" busy={submitting || busy} disabled={!online} error={error} />}
       </form.Subscribe>
-    </form>
+    </BusyForm>
   );
 }
 

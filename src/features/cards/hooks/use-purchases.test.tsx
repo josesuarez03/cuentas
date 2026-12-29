@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createPurchaseAction } from '@/features/cards/server/actions';
+import { SAVE_ERROR } from '@/features/month/save-error';
 import { settingsKey } from '@/features/settings/domain/types';
 import { wealthKey } from '@/features/wealth/domain/types';
 import { useCreatePurchase } from './use-purchases';
@@ -45,6 +46,20 @@ it('el aviso compara con el mes en que empezó, aunque se cambie de mes mientras
   await waitFor(() => expect(createPurchaseAction).toHaveBeenCalled());
   await act(async () => { answer({ ok: true }); await saving; });
   expect(toast.success).toHaveBeenCalledExactlyOnceWith('Zapatillas cuenta en Febrero.');
+});
+
+it('limpiar el error no suelta un guardado en marcha', async () => {
+  let fail!: (e: Error) => void;
+  vi.mocked(createPurchaseAction).mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+  const { result } = setup();
+  let saving!: Promise<void>;
+  act(() => { saving = result.current.save({ input, chargeDay: 5 }, vi.fn()); });
+  await waitFor(() => expect(result.current.busy).toBe(true));
+  act(() => result.current.clearError());
+  await act(async () => { fail(new Error('red')); await saving; });
+  await waitFor(() => expect(result.current.error).toBe(SAVE_ERROR));
+  act(() => result.current.clearError());
+  await waitFor(() => expect(result.current.error).toBeNull());
 });
 
 it('si la hoja se cierra mientras guarda, no la da por terminada', async () => {

@@ -24,6 +24,8 @@ beforeAll(() => {
     onchange: null,
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.scrollIntoView ??= () => {};
 });
 
 afterEach(cleanup);
@@ -107,5 +109,16 @@ describe('AddEntrySheet modos', () => {
     expect(screen.getByText('Aún no tienes cuentas')).toBeTruthy();
     expect(screen.getByRole('status').textContent).toBe('Para prestar necesitas al menos una cuenta.');
     expect((screen.getByRole('button', { name: 'Prestar' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('con una tarjeta elegida, la descripción dice en qué mes cuenta', async () => {
+    const usual = 'Solo para este mes. Lo que se repite irá en Recurrentes.';
+    renderSheet({ ...fullCatalog, accounts: [...fullCatalog.accounts, { id: 'v', name: 'Visa', type: 'credit_card', chargeDay: 5 }] });
+    expect(screen.getByRole('dialog', { description: usual })).toBeTruthy();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Cuenta' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Visa' }));
+    expect(screen.getByRole('dialog', { description: 'La compra cuenta en el mes en que se cobra.' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('radio', { name: 'Ingreso' }));
+    expect(screen.getByRole('dialog', { description: usual })).toBeTruthy();
   });
 });

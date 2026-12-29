@@ -74,7 +74,8 @@ function usePurchaseMutation<V, R extends ActionResult>(
       if (saved && mounted.current) onDone();
     },
     error: mutation.error?.message ?? null,
-    clearError: mutation.reset,
+    /** Con un guardado en marcha no hace nada: `reset` lo soltaría y su fallo no se vería. */
+    clearError: () => { if (mutation.isError) mutation.reset(); },
     /** También después de guardar, mientras la hoja se cierra. */
     busy: mutation.isPending || mutation.isSuccess,
   };
