@@ -2,9 +2,9 @@
 
 import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { useMonthStore } from '@/features/month/store/month-store';
 import { filterRecurringByName, installmentRows, recurringRows, type RecurringRow } from '@/features/settings/domain/recurring-view';
 import type { SettingsRecurring, SettingsView } from '@/features/settings/domain/types';
 import { useEditor } from '@/features/settings/hooks/use-editor';
@@ -121,13 +121,28 @@ function ActiveCell({ item }: { item: SettingsRecurring }) {
   return <ActiveSwitch item={item} setActive={useSetActive(item)} />;
 }
 
+/** Un enlace y no un botón, que sin conexión estaría desactivado: abrir el mes es solo leer. */
+function PurchaseLink({ row, ...props }: { row: RecurringRow } & Omit<React.ComponentProps<typeof Link>, 'href'>) {
+  const online = useOnline();
+  const month = row.month!;
+  return (
+    <Link
+      {...props}
+      // Sin conexión, la pantalla guardada es `/mes`, que enseña el mes del store.
+      href={online ? `/mes/${month}` : '/mes'}
+      aria-label={`Ver ${row.name} en Mes`}
+      onClick={() => useMonthStore.getState().goTo(month)}
+    />
+  );
+}
+
 function OpenCell({ row }: { row: RecurringRow }) {
   const onEdit = useContext(EditContext);
   const { item } = row;
   if (!item) {
     return (
       <Button asChild variant="ghost" className="min-h-11 text-[15px]">
-        <Link href="/mes" aria-label={`Ver ${row.name} en Mes`}>Ver</Link>
+        <PurchaseLink row={row}>Ver</PurchaseLink>
       </Button>
     );
   }
@@ -199,14 +214,13 @@ function RecurringItemRow({ row, item }: { row: RecurringRow; item: SettingsRecu
 }
 
 function PurchaseRow({ row }: { row: RecurringRow }) {
-  const online = useOnline();
-  const router = useRouter();
+  const contentId = useId();
   return (
     // A la derecha, el hueco del interruptor de los pagos a plazos: así los importes quedan alineados.
     <li className="pr-13">
-      <SwipeRow id={row.id} label={`Ver ${row.name} en Mes`} onPress={() => router.push('/mes')} disabled={!online} actions={[]}>
-        <RowText row={row} />
-      </SwipeRow>
+      <PurchaseLink row={row} aria-describedby={contentId} className="block rounded-sm focus-visible:-outline-offset-2">
+        <span id={contentId} className="block"><RowText row={row} /></span>
+      </PurchaseLink>
     </li>
   );
 }
@@ -232,7 +246,7 @@ const columns = helper.columns([
 
 export function RecurringSection({ settings }: { settings: SettingsView }) {
   const desktop = useMediaQuery(DESKTOP_QUERY);
-  const { item, add, edit, sheet } = useEditor<SettingsRecurring>(ADD_ID);
+  const { item, add, edit, sheet, formKey } = useEditor<SettingsRecurring>(ADD_ID);
   const [tab, setTab] = useState<Tab>('recurring');
   const [query, setQuery] = useState('');
   const all = useMemo<RecurringRow[]>(() => (tab === 'recurring' ? recurringRows(settings) : installmentRows(settings)), [settings, tab]);
@@ -326,7 +340,7 @@ export function RecurringSection({ settings }: { settings: SettingsView }) {
           </ul>
         )}
       </EditContext.Provider>
-      <RecurringFormDialog {...sheet} item={item} settings={settings} />
+      <RecurringFormDialog {...sheet} formKey={formKey} item={item} settings={settings} />
     </SettingsSection>
   );
 }

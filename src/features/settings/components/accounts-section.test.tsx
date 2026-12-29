@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAVE_ERROR } from '@/features/month/save-error';
@@ -28,6 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  onlineManager.setOnline(true); // recuerda el último aviso de conexión
 });
 
 const bbva: SettingsAccount = {
@@ -97,7 +98,7 @@ describe('formulario de cuenta', () => {
     await choose('Tipo', 'Tarjeta de crédito');
     await fill('Día de cobro', '20');
     await userEvent.click(screen.getByRole('combobox', { name: 'Se paga desde' }));
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['BBVA principal']);
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Ninguna', 'BBVA principal']);
     await userEvent.click(screen.getByRole('option', { name: 'BBVA principal' }));
     await fill('Lo que debes (€)', '10');
     await save();
@@ -106,6 +107,40 @@ describe('formulario de cuenta', () => {
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Añadir cuenta' })));
+  });
+
+  it('«Ninguna» quita la cuenta pagadora', async () => {
+    ui();
+    await open('Editar Visa');
+    await choose('Se paga desde', 'Ninguna');
+    await save();
+    expect(vi.mocked(updateAccountAction).mock.calls[0][1]).toMatchObject({ type: 'credit_card', paymentAccountId: null });
+  });
+
+  it('sin otras cuentas, dice qué hacer', async () => {
+    ui([amex]);
+    const dialog = await open('Editar Amex');
+    expect(dialog.getByText('Añade antes la cuenta desde la que se paga.')).toBeTruthy();
+    expect(dialog.queryByText('Podrás crearlas en Ajustes.')).toBeNull();
+    await save();
+    expect(vi.mocked(updateAccountAction).mock.calls[0][1]).toMatchObject({ paymentAccountId: null });
+  });
+
+  it.each([['otra fila', 'amex', 'Amex'], ['la misma', 'visa', 'Visa']])('al abrir %s mientras la hoja se cierra, empieza limpia', async (_, id, expected) => {
+    // Con animaciones, la hoja sigue montada hasta que terminan.
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => Object.defineProperty(real(el), 'animationName', {
+      get: () => (el.getAttribute('data-state') === 'closed' ? 'sale' : 'entra'),
+    }));
+    ui();
+    await open('Editar Visa');
+    await fill('Nombre', 'A medias');
+    await userEvent.keyboard('{Escape}');
+    expect((screen.getByLabelText('Nombre') as HTMLInputElement).value).toBe('A medias'); // aún se está cerrando
+    fireEvent.click(document.getElementById(id)!);
+    expect((screen.getByLabelText('Nombre') as HTMLInputElement).value).toBe(expected);
+    fireEvent.submit(screen.getByLabelText('Nombre').closest('form')!);
+    await waitFor(() => expect(updateAccountAction).toHaveBeenCalledWith(id, expect.objectContaining({ name: expected })));
   });
 
   it('al editar trae lo guardado', async () => {

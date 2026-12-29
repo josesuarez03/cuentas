@@ -31,7 +31,7 @@ describe('recurringRows e installmentRows', () => {
   });
   const buy = (id: string, name: string, over: Partial<SettingsPurchase> = {}): SettingsPurchase => ({
     id, name, categoryLabel: 'Otros', accountName: 'Tarjeta BBVA', amountCents: 8966, installmentsTotal: 3,
-    startMonth: '2026-12', currentInstallment: 2, remainingInstallments: 1, ...over,
+    startMonth: '2026-12', currentInstallment: 2, remainingInstallments: 1, month: '2027-01', ...over,
   });
   const view = {
     recurring: [plan('p1', 'Portátil'), { ...base, id: 'r1', name: 'Luz' }, plan('p2', 'Armario', { currentInstallment: null, remainingInstallments: 0 })],

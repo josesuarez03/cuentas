@@ -52,6 +52,22 @@ describe('spendFromFund', () => {
     await expect(spend('2026-10', 5001)).rejects.toThrow(/solo tiene 50,00/);
     await spend('2026-11', 10000);
   });
+  it('no deja sin saldo un mes posterior donde ya se ha gastado', async () => {
+    await ensureMonth(db, f.userId, '2026-11');
+    await ensureMonth(db, f.userId, '2026-12');
+    const spend = (yearMonth: string, amountCents: number) => spendFromFund(db, f.userId, { yearMonth, fundId: f.fundId, amountCents, note: null });
+    await spend('2026-11', 9000); // quedan 50 en octubre, 10 en noviembre y 60 en diciembre
+    await expect(spend('2026-10', 1001)).rejects.toThrow(/solo tiene 10,00/);
+    await spend('2026-10', 1000);
+    await expect(spend('2026-10', 1)).rejects.toThrow(/solo tiene 0,00/);
+    await expect(spend('2026-11', 1)).rejects.toThrow(/solo tiene 0,00/);
+    await spend('2026-12', 5000);
+  });
+  it('octubre reabierto con todo gastado en noviembre: no queda nada', async () => {
+    await ensureMonth(db, f.userId, '2026-11');
+    await spendFromFund(db, f.userId, { yearMonth: '2026-11', fundId: f.fundId, amountCents: 10000, note: null });
+    await expect(spendFromFund(db, f.userId, { yearMonth: '2026-10', fundId: f.fundId, amountCents: 5000, note: null })).rejects.toThrow(/solo tiene 0,00/);
+  });
   it('no deja tocar huchas ajenas', async () => {
     const other = await createFixture(db, 'u2');
     await expect(spendFromFund(db, f.userId, { yearMonth: '2026-10', fundId: other.fundId, amountCents: 1, note: null })).rejects.toThrow(NotFoundError);

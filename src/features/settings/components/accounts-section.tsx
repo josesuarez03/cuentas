@@ -15,6 +15,7 @@ import { Button } from '@/shared/components/ui/button';
 import { useOnline } from '@/shared/hooks/use-online';
 import { SettingsSection } from './settings-section';
 
+const NONE = 'none';
 const ADD_ID = 'ajustes-cuentas-anadir';
 const TYPE_OPTIONS = (Object.keys(ACCOUNT_TYPE_LABEL) as AccountType[]).map((t) => ({ value: t, label: ACCOUNT_TYPE_LABEL[t] }));
 
@@ -37,7 +38,7 @@ function AccountForm({ account, accounts, onDone }: {
       bank: account?.bank ?? '',
       type: (account?.type ?? 'checking') as AccountType,
       chargeDay: String(account?.chargeDay ?? DEFAULT_CHARGE_DAY),
-      paymentAccountId: account?.paymentAccountId ?? '',
+      paymentAccountId: account?.paymentAccountId ?? NONE,
       balance: '',
     },
     // Al dejar de ser tarjeta, el error de un campo que ya no se ve no debe bloquear.
@@ -50,7 +51,7 @@ function AccountForm({ account, accounts, onDone }: {
         bank: value.bank.trim(),
         type: value.type,
         chargeDay: isCard ? parseDay(value.chargeDay) : null,
-        paymentAccountId: (isCard && value.paymentAccountId) || null,
+        paymentAccountId: isCard && value.paymentAccountId !== NONE ? value.paymentAccountId : null,
         balanceCents: cents !== null && isCard ? -cents : cents,
       }, onDone);
     },
@@ -78,8 +79,9 @@ function AccountForm({ account, accounts, onDone }: {
                 <form.Field name="paymentAccountId">
                   {(field) => (
                     <SelectField
-                      field={field} label="Se paga desde" emptyText="Aún no tienes otras cuentas" disabled={busy}
-                      options={payers.map((a) => ({ value: a.id, label: a.name }))}
+                      field={field} label="Se paga desde" disabled={busy}
+                      emptyText="Aún no tienes otras cuentas" emptyHelp="Añade antes la cuenta desde la que se paga."
+                      options={payers.length === 0 ? [] : [{ value: NONE, label: 'Ninguna' }, ...payers.map((a) => ({ value: a.id, label: a.name }))]}
                     />
                   )}
                 </form.Field>
@@ -103,7 +105,7 @@ function AccountForm({ account, accounts, onDone }: {
 
 export function AccountsSection({ accounts }: { accounts: SettingsAccount[] }) {
   const online = useOnline();
-  const { item, add, edit, close, sheet } = useEditor<SettingsAccount>(ADD_ID);
+  const { item, add, edit, close, sheet, formKey } = useEditor<SettingsAccount>(ADD_ID);
 
   return (
     <SettingsSection
@@ -137,7 +139,7 @@ export function AccountsSection({ accounts }: { accounts: SettingsAccount[] }) {
         title={item ? 'Editar cuenta' : 'Añadir cuenta'}
         description={item ? 'El saldo se actualiza en Patrimonio.' : 'Podrás elegirla en Mes y en Recurrentes.'}
       >
-        <AccountForm account={item} accounts={accounts} onDone={close} />
+        <AccountForm key={formKey} account={item} accounts={accounts} onDone={close} />
       </FormSheet>
     </SettingsSection>
   );

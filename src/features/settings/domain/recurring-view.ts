@@ -45,12 +45,14 @@ export interface RecurringRow {
   amountCents: number; note: string; active: boolean;
   /** La recurrente que se edita; `null` en una compra, que se cambia en Mes. */
   item: SettingsRecurring | null;
+  /** Mes donde se ve la compra; `null` en una recurrente. */
+  month: string | null;
 }
 export type InstallmentRow = RecurringRow & { finished: boolean };
 
 function rowOf(item: SettingsRecurring): RecurringRow {
   const { id, name, kind, categoryLabel, accountName, amountCents, active } = item;
-  return { id, name, kind, categoryLabel, accountName, amountCents, active, note: recurringFrequencyNote(item), item };
+  return { id, name, kind, categoryLabel, accountName, amountCents, active, note: recurringFrequencyNote(item), item, month: null };
 }
 
 const isPlan = (r: SettingsRecurring) => r.frequency === 'installments';
@@ -67,7 +69,7 @@ export function installmentRows(view: SettingsView): InstallmentRow[] {
   // Una respuesta guardada para usar sin conexión puede ser anterior a las compras.
   const purchases = (view.purchases ?? []).map((p): InstallmentRow => ({
     id: p.id, name: p.name, kind: 'expense', categoryLabel: p.categoryLabel, accountName: p.accountName,
-    amountCents: p.amountCents, note: installmentNote(p), active: true, item: null, finished: isFinished(p),
+    amountCents: p.amountCents, note: installmentNote(p), active: true, item: null, month: p.month, finished: isFinished(p),
   }));
   return sortRecurringByName([...plans, ...purchases]).sort((a, b) => Number(a.finished) - Number(b.finished));
 }

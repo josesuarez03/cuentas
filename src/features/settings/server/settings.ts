@@ -21,7 +21,7 @@ export async function updatePreferences(db: Db, userId: string, patch: Partial<P
 }
 
 export async function getSettings(db: Db, userId: string, ym: YearMonth = currentYearMonth()): Promise<SettingsView> {
-  const [accounts, categories, items, installments, pockets, funds, preferences] = await Promise.all([
+  const [accounts, categories, items, installments, months, pockets, funds, preferences] = await Promise.all([
     db.select({
       id: s.bankAccounts.id, name: s.bankAccounts.name, bank: s.bankAccounts.bank,
       type: s.bankAccounts.type, defaultSavingsPercent: s.bankAccounts.defaultSavingsPercent,
@@ -49,6 +49,7 @@ export async function getSettings(db: Db, userId: string, ym: YearMonth = curren
       .innerJoin(s.bankAccounts, eq(s.cardPurchases.accountId, s.bankAccounts.id))
       .where(and(eq(s.cardPurchases.userId, userId), gt(s.cardPurchases.installmentsTotal, 1), isNull(s.cardPurchases.cancelledAt)))
       .orderBy(asc(s.cardPurchases.name), asc(s.cardPurchases.id), asc(s.cardInstallments.number)),
+    db.select({ yearMonth: s.months.yearMonth }).from(s.months).where(eq(s.months.userId, userId)),
     db.select({
       id: s.pockets.id, name: s.pockets.name, accountId: s.pockets.accountId, monthlyLimitCents: s.pockets.monthlyLimitCents,
     }).from(s.pockets).where(eq(s.pockets.userId, userId)).orderBy(asc(s.pockets.name)),
@@ -82,14 +83,17 @@ export async function getSettings(db: Db, userId: string, ym: YearMonth = curren
     };
   });
 
+  const existing = new Set(months.map((m) => m.yearMonth));
   const purchases = [...Map.groupBy(installments, (i) => i.id).values()].map((parts): SettingsPurchase => {
     const [{ id, name, categoryId, accountName, installmentsTotal, chargeOn }] = parts;
     const startMonth = chargeOn.slice(0, 7);
     const { current, remaining } = installmentProgress({ frequency: 'installments', startMonth, installmentsTotal }, ym);
     const shown = current ?? (remaining === 0 ? installmentsTotal : 1);
+    const shownMonth = parts[shown - 1].chargeOn.slice(0, 7);
     return {
       id, name, categoryLabel: labelOf(categoryId), accountName, amountCents: parts[shown - 1].amountCents,
       installmentsTotal, startMonth, currentInstallment: current, remainingInstallments: remaining ?? 0,
+      month: existing.has(shownMonth) ? shownMonth : ym,
     };
   });
 

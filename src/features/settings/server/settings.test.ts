@@ -51,13 +51,29 @@ describe('getSettings', () => {
     const purchases = async (ym: string) => (await getSettings(db, f.userId, ym)).purchases;
     expect(await purchases('2027-01')).toEqual([{
       id: movil, name: 'Móvil', categoryLabel: 'Piso', accountName: 'Tarjeta BBVA', amountCents: 3333,
-      installmentsTotal: 3, currentInstallment: 2, remainingInstallments: 1, startMonth: '2026-12',
+      installmentsTotal: 3, currentInstallment: 2, remainingInstallments: 1, startMonth: '2026-12', month: '2027-01',
     }]);
     const month = (await getMonthView(db, f.userId, '2027-01'))!;
     expect(month.cards[0].entries.find((e) => e.name === 'Móvil')!.note).toBe('Cuota 2 de 3 · Piso');
     // Antes de empezar, la primera cuota; al terminar, la última.
     expect((await purchases('2026-11'))[0]).toMatchObject({ amountCents: 3334, currentInstallment: null, remainingInstallments: 3 });
     expect((await purchases('2027-03'))[0]).toMatchObject({ amountCents: 3333, currentInstallment: null, remainingInstallments: 0 });
+  });
+
+  it('cada compra dice en qué mes se ve, y ese mes existe', async () => {
+    const now = new Date('2027-01-10T12:00:00Z');
+    await ensureMonth(db, f.userId, '2027-01');
+    await createPurchase(db, f.userId, {
+      accountId: f.accounts.tarjeta, categoryId: f.categories.piso, name: 'Bici', purchaseDate: '2027-01-10', totalCents: 9000, installments: 3,
+    }, now); // febrero, marzo y abril
+    const month = async (ym: string) => (await getSettings(db, f.userId, ym)).purchases[0].month;
+    expect(await month('2027-01')).toBe('2027-01'); // febrero no existe: está en «Próximo recibo»
+    await ensureMonth(db, f.userId, '2027-02');
+    expect(await month('2027-01')).toBe('2027-02'); // ya preparado
+    expect(await month('2027-03')).toBe('2027-03');
+    expect(await month('2027-06')).toBe('2027-06'); // terminada en abril, que no existe
+    await ensureMonth(db, f.userId, '2027-04');
+    expect(await month('2027-06')).toBe('2027-04');
   });
 
   it('crea las preferencias al leerlas y guarda los cambios solo para ese usuario', async () => {

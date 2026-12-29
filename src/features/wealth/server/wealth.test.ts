@@ -7,6 +7,7 @@ import { createFixture, type Fixture } from '@/test/fixtures';
 import { createPurchase, deletePurchase, updateInstallmentAmount } from '@/features/cards/server/purchases';
 import { NotFoundError } from '@/features/month/server/entries';
 import { ensureMonth, findMonth } from '@/features/month/server/months';
+import { updateAccount } from '@/features/settings/server/general';
 import { addBalanceSnapshot, getWealth } from './wealth';
 
 let db: Db;
@@ -123,6 +124,25 @@ describe('tarjeta y mes preparado', () => {
     await saveBalances('2027-01-09T12:00:00Z');
     await buy('2027-01-10', other);
     expect(await estimates('2027-02-05T12:00:00Z')).toEqual([100000, 0]);
+  });
+
+  it('cambiar el tipo de una tarjeta no cambia el patrimonio total, antes ni después del cobro', async () => {
+    await openMonths();
+    await db.insert(s.recurringItems).values({
+      userId: f.userId, name: 'Netflix', kind: 'expense', categoryId: f.categories.suscripciones,
+      accountId: f.accounts.tarjeta, amountCents: 1399, frequency: 'monthly', startMonth: '2026-10',
+    });
+    await saveBalances('2026-12-27T12:00:00Z');
+    const createdAt = new Date('2026-12-28T12:00:00Z');
+    await ensureMonth(db, f.userId, '2027-01', createdAt);
+    await db.update(s.entries).set({ createdAt }).where(eq(s.entries.name, 'Netflix'));
+    const totals = () => Promise.all(['2027-01-04T12:00:00Z', '2027-01-10T12:00:00Z'].map(async (iso) => (await getWealth(db, f.userId, new Date(iso))).totalCents));
+    const before = await totals();
+    expect(before).toEqual([98601, 98601]);
+    await updateAccount(db, f.userId, f.accounts.tarjeta, {
+      name: 'Cuenta', bank: 'BBVA', type: 'checking', chargeDay: null, paymentAccountId: null,
+    }, new Date('2027-01-10T12:00:00Z'));
+    expect(await totals()).toEqual(before);
   });
 
   it('suscripción con tarjeta: deuda al crearse la partida y pago el día del cobro', async () => {

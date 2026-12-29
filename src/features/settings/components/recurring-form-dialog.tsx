@@ -249,10 +249,11 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
   );
 }
 
-export function RecurringFormDialog({ open, onOpenChange, onCloseAutoFocus, item, settings }: {
+export function RecurringFormDialog({ open, onOpenChange, onCloseAutoFocus, formKey, item, settings }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus: (event: Event) => void;
+  formKey: number;
   item: SettingsRecurring | null;
   settings: SettingsView;
 }) {
@@ -267,7 +268,7 @@ export function RecurringFormDialog({ open, onOpenChange, onCloseAutoFocus, item
           <DialogTitle>{item ? 'Editar partida' : 'Añadir partida'}</DialogTitle>
           <DialogDescription className="sr-only">Datos de la partida recurrente</DialogDescription>
         </DialogHeader>
-        <RecurringForm key={item?.id ?? 'new'} item={item} settings={settings} onDone={() => onOpenChange(false)} />
+        <RecurringForm key={formKey} item={item} settings={settings} onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );

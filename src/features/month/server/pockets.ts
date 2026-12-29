@@ -1,4 +1,4 @@
-import { and, eq, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import type { YearMonth } from '@/lib/year-month';
@@ -26,6 +26,24 @@ export async function addPocketExpense(db: Db, userId: string, input: NewPocketE
   });
 }
 
+/** Lo que se puede gastar en `ym` sin dejar en negativo ese mes ni otro posterior. Lo aportado después aún no está. */
+async function spendableFrom(db: Db, fundId: string, ym: YearMonth): Promise<number> {
+  const byMonth = await db
+    .select({ yearMonth: s.months.yearMonth, cents: sql<number>`sum(${s.fundMovements.amountCents})::int` })
+    .from(s.fundMovements)
+    .innerJoin(s.months, eq(s.fundMovements.monthId, s.months.id))
+    .where(eq(s.fundMovements.fundId, fundId))
+    .groupBy(s.months.yearMonth)
+    .orderBy(asc(s.months.yearMonth));
+  let balance = byMonth.filter((m) => m.yearMonth <= ym).reduce((acc, m) => acc + m.cents, 0);
+  let lowest = balance;
+  for (const { cents } of byMonth.filter((m) => m.yearMonth > ym)) {
+    balance += cents;
+    lowest = Math.min(lowest, balance);
+  }
+  return lowest;
+}
+
 export async function spendFromFund(db: Db, userId: string, input: NewFundSpend): Promise<void> {
   assertPositive(input.amountCents);
   const month = await openMonth(db, userId, input.yearMonth as YearMonth);
@@ -34,13 +52,8 @@ export async function spendFromFund(db: Db, userId: string, input: NewFundSpend)
     .from(s.funds)
     .where(and(eq(s.funds.id, input.fundId), eq(s.funds.userId, userId)));
   if (!fund) throw new NotFoundError('Hucha no encontrada');
-  const [{ balance }] = await db
-    .select({ balance: sql<number>`coalesce(sum(${s.fundMovements.amountCents}), 0)::int` })
-    .from(s.fundMovements)
-    .innerJoin(s.months, eq(s.fundMovements.monthId, s.months.id))
-    // El mismo saldo que enseña ese mes: lo aportado a uno ya preparado aún no está.
-    .where(and(eq(s.fundMovements.fundId, fund.id), lte(s.months.yearMonth, month.yearMonth)));
-  if (input.amountCents > balance) throw new RangeError(`La hucha solo tiene ${formatEuros(balance)}.`);
+  const available = await spendableFrom(db, fund.id, month.yearMonth);
+  if (input.amountCents > available) throw new RangeError(`La hucha solo tiene ${formatEuros(available)}.`);
   await db.insert(s.fundMovements).values({
     fundId: fund.id, monthId: month.id, amountCents: -input.amountCents, note: input.note,
   });

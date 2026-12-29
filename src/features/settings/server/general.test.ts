@@ -103,26 +103,62 @@ describe('tarjetas', () => {
     expect(await account(f.accounts.principal)).toMatchObject({ type: 'credit_card', chargeDay: 5 });
   });
 
+  const CLOSED_CHARGES = 'Esta tarjeta ya tiene cobros en meses cerrados y no puede cambiar de tipo.';
+  const toChecking = () => updateAccount(db, f.userId, f.accounts.tarjeta, visa({ type: 'checking' }), jan10);
+  const closeMonths = () => db.update(s.months).set({ status: 'closed' });
+
   it('con compras no puede dejar de ser tarjeta; sin ellas pierde el día, la cuenta y el cobro de sus suscripciones', async () => {
+    await ensureMonth(db, f.userId, '2026-12', new Date('2026-11-28T12:00:00Z')); // cerrado, pero sin cobros de la tarjeta
+    await closeMonths();
     await addSpotify();
-    await ensureMonth(db, f.userId, '2026-12', new Date('2026-11-28T12:00:00Z'));
-    await db.update(s.months).set({ status: 'closed' });
     await ensureMonth(db, f.userId, '2027-01', new Date('2026-12-28T12:00:00Z'));
     const id = await buy('2027-01-10', 3);
-    const toChecking = () => updateAccount(db, f.userId, f.accounts.tarjeta, visa({ type: 'checking' }), jan10);
     await expect(toChecking()).rejects.toThrow('Esta tarjeta tiene compras. Elimínalas antes de cambiar el tipo.');
     expect(await card()).toMatchObject({ type: 'credit_card', chargeDay: 5, paymentAccountId: f.accounts.principal });
+    expect(await paysOn()).toEqual([['2027-01', '2027-01-05']]);
     await deletePurchase(db, f.userId, id);
     await toChecking();
     expect(await card()).toMatchObject({ type: 'checking', ...noCard });
-    expect(await paysOn()).toEqual([['2026-12', '2026-12-05'], ['2027-01', null]]);
+    expect(await paysOn()).toEqual([['2027-01', null]]);
   });
 
-  it('una compra cancelada, con cuotas solo en meses cerrados, no impide cambiar el tipo', async () => {
+  it('con una suscripción cobrada en un mes cerrado no puede dejar de ser tarjeta', async () => {
+    await addSpotify();
+    await ensureMonth(db, f.userId, '2026-12', new Date('2026-11-28T12:00:00Z'));
+    await closeMonths();
+    await ensureMonth(db, f.userId, '2027-01', new Date('2026-12-28T12:00:00Z'));
+    await expect(toChecking()).rejects.toThrow(CLOSED_CHARGES);
+    expect(await card()).toMatchObject({ type: 'credit_card', chargeDay: 5, paymentAccountId: f.accounts.principal });
+    expect(await paysOn()).toEqual([['2026-12', '2026-12-05'], ['2027-01', '2027-01-05']]);
+  });
+
+  it('con cuotas conservadas de una compra eliminada tampoco', async () => {
+    await ensureMonth(db, f.userId, '2027-02', jan10);
     const id = await buy('2027-01-10', 3);
-    await db.update(s.cardPurchases).set({ cancelledAt: jan10 }).where(eq(s.cardPurchases.id, id));
-    await updateAccount(db, f.userId, f.accounts.tarjeta, visa({ type: 'checking' }), jan10);
-    expect((await card()).type).toBe('checking');
+    await closeMonths();
+    expect(await deletePurchase(db, f.userId, id)).toEqual({ keptPaid: true });
+    await expect(toChecking()).rejects.toThrow(CLOSED_CHARGES);
+    expect((await card()).type).toBe('credit_card');
+  });
+
+  it('al pasar a tarjeta, sus suscripciones de meses abiertos toman el día en que se cargan', async () => {
+    const add = (name: string, over = {}) => db.insert(s.recurringItems).values({
+      userId: f.userId, name, kind: 'expense', categoryId: f.categories.suscripciones, accountId: f.accounts.trade,
+      amountCents: 1199, frequency: 'monthly', startMonth: '2026-10', ...over,
+    });
+    await add('Spotify');
+    await add('Sofá', { frequency: 'installments', installmentsTotal: 12 });
+    await ensureMonth(db, f.userId, '2026-12');
+    await closeMonths();
+    await ensureMonth(db, f.userId, '2027-01');
+    await ensureMonth(db, f.userId, '2027-02');
+    await db.update(s.entries).set({ createdAt: jan10 });
+    await updateAccount(db, f.userId, f.accounts.trade, visa({ chargeDay: 8 }), jan10);
+    // En enero se dio de alta con el cobro ya pasado: se carga en el siguiente.
+    expect(await paysOn()).toEqual([['2026-12', null], ['2027-01', '2027-02-08'], ['2027-02', '2027-02-08']]);
+    const others = (await db.select().from(s.entries)).filter((e) => e.name !== 'Spotify');
+    expect(others.some((e) => e.name === 'Sofá')).toBe(true);
+    expect(others.every((e) => e.paysOn === null)).toBe(true);
   });
 
   it('al cambiar el día, solo se mueven los cobros de los meses siguientes, cada uno en su mes', async () => {

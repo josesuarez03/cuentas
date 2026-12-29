@@ -35,11 +35,13 @@ export function TextField({ field, label, inputMode }: { field: AnyFieldApi; lab
   );
 }
 
-export function SelectField({ field, label, options, emptyText, disabled }: {
+export function SelectField({ field, label, options, emptyText, emptyHelp = 'Podrás crearlas en Ajustes.', disabled }: {
   field: AnyFieldApi;
   label: string;
   options: { value: string; label: string }[];
   emptyText: string;
+  /** Qué hacer si no hay opciones. */
+  emptyHelp?: string;
   /** Radix no hereda el `fieldset` desactivado. */
   disabled?: boolean;
 }) {
@@ -57,7 +59,7 @@ export function SelectField({ field, label, options, emptyText, disabled }: {
         >
           {emptyText}
         </div>
-        <p id={`${field.name}-help`} className="text-[13px] text-ink-muted">Podrás crearlas en Ajustes.</p>
+        <p id={`${field.name}-help`} className="text-[13px] text-ink-muted">{emptyHelp}</p>
       </div>
     );
   }

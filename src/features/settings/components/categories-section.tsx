@@ -99,7 +99,7 @@ function CategoryForm({ category, categories, onDone }: {
 
 export function CategoriesSection({ categories }: { categories: SettingsCategory[] }) {
   const online = useOnline();
-  const { item, add, edit, close, sheet } = useEditor<SettingsCategory>(ADD_ID);
+  const { item, add, edit, close, sheet, formKey } = useEditor<SettingsCategory>(ADD_ID);
   const parents = categories.filter((c) => c.parentId === null);
 
   const row = (c: SettingsCategory, nested: boolean) => (
@@ -134,7 +134,7 @@ export function CategoriesSection({ categories }: { categories: SettingsCategory
         title={item ? 'Editar categoría' : 'Añadir categoría'}
         description={item ? 'El nombre cambia también en los meses anteriores.' : 'Sirve para agrupar tus partidas.'}
       >
-        <CategoryForm category={item} categories={categories} onDone={close} />
+        <CategoryForm key={formKey} category={item} categories={categories} onDone={close} />
       </FormSheet>
     </SettingsSection>
   );

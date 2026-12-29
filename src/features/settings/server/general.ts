@@ -1,8 +1,8 @@
-import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { CHARGE_DAY_ERROR, DEFAULT_CHARGE_DAY, isChargeDay } from '@/features/cards/domain/schedule';
+import { CHARGE_DAY_ERROR, DEFAULT_CHARGE_DAY, isChargeDay, subscriptionPaysOn } from '@/features/cards/domain/schedule';
 import { todayIso } from '@/lib/iso-date';
 import { addMonths, currentYearMonth, type YearMonth } from '@/lib/year-month';
 import type { AccountType } from '@/features/wealth/domain/types';
@@ -44,11 +44,34 @@ async function assertPaysNoCard(db: Db, userId: string, id: string) {
 
 /** Deja de ser tarjeta: sus suscripciones de meses abiertos ya no esperan al cobro. */
 async function leaveCard(db: Db, userId: string, id: string) {
-  const [purchase] = await db.select({ id: s.cardPurchases.id }).from(s.cardPurchases)
-    .where(and(eq(s.cardPurchases.accountId, id), eq(s.cardPurchases.userId, userId), isNull(s.cardPurchases.cancelledAt))).limit(1);
-  if (purchase) throw new RangeError('Esta tarjeta tiene compras. Elimínalas antes de cambiar el tipo.');
+  const purchases = await db.select({ cancelledAt: s.cardPurchases.cancelledAt }).from(s.cardPurchases)
+    .where(and(eq(s.cardPurchases.accountId, id), eq(s.cardPurchases.userId, userId)));
+  if (purchases.some((p) => p.cancelledAt === null)) {
+    throw new RangeError('Esta tarjeta tiene compras. Elimínalas antes de cambiar el tipo.');
+  }
+  const [charged] = await db.select({ id: s.entries.id }).from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .where(and(eq(s.entries.accountId, id), eq(s.months.userId, userId), eq(s.months.status, 'closed'), isNotNull(s.entries.paysOn)))
+    .limit(1);
+  // Una compra cancelada solo existe si conserva cuotas de meses cerrados. Sin cuenta pagadora, esos cobros
+  // bajarían la deuda sin salir de ninguna cuenta.
+  if (charged || purchases.length > 0) {
+    throw new RangeError('Esta tarjeta ya tiene cobros en meses cerrados y no puede cambiar de tipo.');
+  }
   await db.update(s.entries).set({ paysOn: null })
     .where(and(eq(s.entries.accountId, id), inArray(s.entries.monthId, openMonthIds(db, userId))));
+}
+
+/** Pasa a ser tarjeta: sus suscripciones de meses abiertos toman el día en que se cargan, como en un mes nuevo. */
+async function becomeCard(db: Db, userId: string, id: string, chargeDay: number) {
+  const subscriptions = await db.select({ id: s.entries.id, createdAt: s.entries.createdAt, yearMonth: s.months.yearMonth })
+    .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .where(and(
+      eq(s.entries.accountId, id), eq(s.months.userId, userId), eq(s.months.status, 'open'),
+      eq(s.entries.kind, 'expense'), isNotNull(s.entries.recurringItemId), isNull(s.entries.installmentNumber),
+    ));
+  for (const e of subscriptions) {
+    await db.update(s.entries).set({ paysOn: subscriptionPaysOn(e.yearMonth, chargeDay, todayIso(e.createdAt)) }).where(eq(s.entries.id, e.id));
+  }
 }
 
 /** Pasa al día nuevo los cobros de los meses naturales siguientes, cada uno en su mes. Los de este y los pasados no cambian. */
@@ -92,7 +115,10 @@ export async function updateAccount(
     if (!before) throw new NotFoundError('Cuenta no encontrada');
     const card = await cardFields(tx, userId, input, id);
     if (before.type !== 'credit_card') {
-      if (input.type === 'credit_card') await assertPaysNoCard(tx, userId, id);
+      if (card.chargeDay !== null) {
+        await assertPaysNoCard(tx, userId, id);
+        await becomeCard(tx, userId, id, card.chargeDay);
+      }
     } else if (card.chargeDay === null) {
       await leaveCard(tx, userId, id);
     } else if (card.chargeDay !== (before.chargeDay ?? DEFAULT_CHARGE_DAY)) {

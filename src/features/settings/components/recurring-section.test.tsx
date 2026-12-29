@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useMonthStore } from '@/features/month/store/month-store';
 import type { SettingsPurchase, SettingsRecurring, SettingsView } from '@/features/settings/domain/types';
 import { setRecurringActiveAction } from '@/features/settings/server/templates-actions';
 import { DESKTOP_QUERY } from '@/shared/hooks/use-media-query';
@@ -15,8 +16,6 @@ vi.mock('@/features/settings/server/templates-actions', () => ({
 vi.mock('@/features/settings/server/general-actions', () => ({ updatePreferencesAction: vi.fn() }));
 vi.mock('@/features/month/server/actions', () => ({ confirmIncomeAction: vi.fn() }));
 
-const router = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => router }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 let desktop = false;
@@ -32,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  onlineManager.setOnline(true); // recuerda el último aviso de conexión
 });
 
 const base: SettingsRecurring = {
@@ -96,7 +96,7 @@ const plan: SettingsRecurring = {
 };
 const phone: SettingsPurchase = {
   id: 'c1', name: 'Móvil', categoryLabel: 'Otros', accountName: 'Tarjeta BBVA', amountCents: 8966,
-  installmentsTotal: 3, startMonth: '2026-12', currentInstallment: 2, remainingInstallments: 1,
+  installmentsTotal: 3, startMonth: '2026-12', currentInstallment: 2, remainingInstallments: 1, month: '2027-01',
 };
 const mixed = { recurring: [...recurring, plan], purchases: [phone] };
 const tab = (name: string) => userEvent.click(screen.getByRole('radio', { name }));
@@ -140,12 +140,11 @@ describe('filtro «Recurrentes | Cuotas»', () => {
     expect(screen.queryByRole('searchbox')).toBeNull();
   });
 
-  it('tocar una compra lleva a Mes; no se desliza ni se desactiva', async () => {
+  it('tocar una compra lleva al mes donde se ve; no se desliza ni se desactiva', async () => {
     ui(mixed);
     await tab('Cuotas');
-    await userEvent.click(screen.getByRole('button', { name: 'Ver Móvil en Mes' }));
-    expect(router.push).toHaveBeenCalledWith('/mes');
-    expect(swipe('Ver Móvil en Mes').getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Ver Móvil en Mes' }).getAttribute('href')).toBe('/mes/2027-01');
+    expect(screen.queryByRole('button', { name: /Móvil/ })).toBeNull();
     expect(screen.queryByRole('switch', { name: 'Activa: Móvil' })).toBeNull();
   });
 });
@@ -187,13 +186,26 @@ describe('gestos', () => {
     expect(names()).toContain('Luz');
   });
 
+  it('sin conexión, una compra sigue llevando a Mes, a la pantalla que está guardada; un pago a plazos no se edita', async () => {
+    ui(mixed);
+    await tab('Cuotas');
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const link = screen.getByRole('link', { name: 'Ver Móvil en Mes' });
+    expect(link.getAttribute('href')).toBe('/mes');
+    link.addEventListener('click', (e) => e.preventDefault()); // jsdom no navega
+    await userEvent.click(link);
+    expect(useMonthStore.getState().ym).toBe('2027-01');
+    expect(screen.queryByRole('button', { name: 'Editar Portátil' })).toBeNull();
+  });
+
   it('en escritorio la tabla conserva «Editar», y una compra enlaza a Mes', async () => {
     desktop = true;
     ui(mixed);
     expect(screen.getByRole('table')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Editar Luz' }).textContent).toBe('Editar');
     await tab('Cuotas');
-    expect(screen.getByRole('link', { name: 'Ver Móvil en Mes' }).getAttribute('href')).toBe('/mes');
+    expect(screen.getByRole('link', { name: 'Ver Móvil en Mes' }).getAttribute('href')).toBe('/mes/2027-01');
     await userEvent.click(screen.getByRole('button', { name: 'Editar Portátil' }));
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Editar Portátil' })));

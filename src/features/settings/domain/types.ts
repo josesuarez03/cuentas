@@ -22,6 +22,8 @@ export interface SettingsPurchase {
   amountCents: number;                         // la cuota de este mes; antes de empezar, la primera, y al terminar, la última
   installmentsTotal: number; startMonth: string;
   currentInstallment: number | null; remainingInstallments: number;
+  /** Mes que ya existe donde se ve: el de esa cuota o, si no lo hay, el actual. */
+  month: string;
 }
 export interface SettingsPocket { id: string; name: string; accountId: string; monthlyLimitCents: number }
 export interface SettingsFund { id: string; name: string; accountId: string; monthlyAllocationCents: number; balanceCents: number }

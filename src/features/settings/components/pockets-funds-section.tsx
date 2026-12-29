@@ -87,7 +87,7 @@ interface ListProps {
 function EntrySection({ id, title, description, addLabel, noun, amountLabel, accounts, items, action }: ListProps) {
   const online = useOnline();
   const addId = `${id}-anadir`;
-  const { item, add, edit, close, sheet } = useEditor<Entry>(addId);
+  const { item, add, edit, close, sheet, formKey } = useEditor<Entry>(addId);
   const accountName = (accountId: string) => accounts.find((a) => a.id === accountId)?.name ?? '';
 
   return (
@@ -117,7 +117,10 @@ function EntrySection({ id, title, description, addLabel, noun, amountLabel, acc
         ))}
       </ul>
       <FormSheet {...sheet} title={item ? `Editar ${noun}` : addLabel} description={description}>
-        <EntryForm entry={item} accounts={accounts} amountLabel={amountLabel} action={(v) => action(item?.id ?? null, v)} onDone={close} />
+        <EntryForm
+          key={formKey} entry={item} accounts={accounts} amountLabel={amountLabel}
+          action={(v) => action(item?.id ?? null, v)} onDone={close}
+        />
       </FormSheet>
     </SettingsSection>
   );
