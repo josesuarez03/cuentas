@@ -41,7 +41,8 @@ export function FundSpendDialog({ open, onOpenChange, ym, fund }: {
       setError(`La hucha solo tiene ${formatEuros(fund.balanceCents)}.`);
       return;
     }
-    spend.mutate({ fundId: fund.id, amountCents: cents, note: note.trim() || null });
+    // Uno por envío: el diálogo se vacía al volver a abrirlo, y «Reintentar» repite el suyo.
+    spend.mutate({ id: crypto.randomUUID(), fundId: fund.id, amountCents: cents, note: note.trim() || null });
     onOpenChange(false);
   }
 

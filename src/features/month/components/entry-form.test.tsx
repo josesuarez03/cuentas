@@ -283,6 +283,18 @@ describe('EntryForm: compra con tarjeta', () => {
     spy.mockRestore();
   });
 
+  it('un gasto puntual cuya respuesta se pierde refresca el mes: puede que sí se guardara', async () => {
+    vi.mocked(addOneOffEntryAction).mockRejectedValue(new Error('red'));
+    const spy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    show();
+    await fill();
+    await choose('Cuenta', 'BBVA');
+    await press('Añadir');
+    expect((await screen.findByRole('alert')).textContent).toBe(SAVE_ERROR);
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['month', '2027-01'] });
+    spy.mockRestore();
+  });
+
   it('en «Ingreso» no se ofrecen tarjetas', async () => {
     show({ kind: 'income' });
     await userEvent.click(screen.getByRole('combobox', { name: 'Cuenta' }));

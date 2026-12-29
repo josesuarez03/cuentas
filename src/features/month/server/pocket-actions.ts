@@ -9,10 +9,10 @@ import { optionalNote, positiveCents } from '@/features/month/domain/amount-sche
 import { toResult, type ActionResult } from './action-result';
 
 const yearMonth = z.string().refine(isYearMonth);
-const pocketSchema = z.object({ yearMonth, pocketId: z.uuid(), amountCents: positiveCents, note: optionalNote });
-const fundSchema = z.object({ yearMonth, fundId: z.uuid(), amountCents: positiveCents, note: optionalNote });
+const pocketSchema = z.object({ id: z.uuid(), yearMonth, pocketId: z.uuid(), amountCents: positiveCents, note: optionalNote });
+const fundSchema = z.object({ id: z.uuid(), yearMonth, fundId: z.uuid(), amountCents: positiveCents, note: optionalNote });
 
-export async function addPocketExpenseAction(input: NewPocketExpense): Promise<ActionResult> {
+export async function addPocketExpenseAction(input: NewPocketExpense & { id: string }): Promise<ActionResult> {
   const user = await requireUser();
   const parsed = pocketSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Revisa el gasto.' };
@@ -24,7 +24,7 @@ export async function addPocketExpenseAction(input: NewPocketExpense): Promise<A
   }
 }
 
-export async function spendFromFundAction(input: NewFundSpend): Promise<ActionResult> {
+export async function spendFromFundAction(input: NewFundSpend & { id: string }): Promise<ActionResult> {
   const user = await requireUser();
   const parsed = fundSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Revisa el gasto.' };

@@ -6,10 +6,13 @@ import { withFundSpend, withPocketExpense } from '@/features/month/domain/month-
 import { wealthKey } from '@/features/wealth/domain/types';
 import { useMonthMutation } from './use-month';
 
+/** El `id` va con los datos del guardado: «Reintentar» lo repite, y así el servidor sabe si ya lo guardó. */
+type Sent<T> = Omit<T, 'yearMonth'> & { id: string };
+
 export function useAddPocketExpense(ym: string) {
   return useMonthMutation(
     ym,
-    (v: Omit<NewPocketExpense, 'yearMonth'>, yearMonth) => addPocketExpenseAction({ ...v, yearMonth }),
+    (v: Sent<NewPocketExpense>, yearMonth) => addPocketExpenseAction({ ...v, yearMonth }),
     (view, v) => withPocketExpense(view, v.pocketId, v.amountCents),
     { alsoInvalidate: [wealthKey] },
   );
@@ -18,7 +21,7 @@ export function useAddPocketExpense(ym: string) {
 export function useSpendFromFund(ym: string) {
   return useMonthMutation(
     ym,
-    (v: Omit<NewFundSpend, 'yearMonth'>, yearMonth) => spendFromFundAction({ ...v, yearMonth }),
+    (v: Sent<NewFundSpend>, yearMonth) => spendFromFundAction({ ...v, yearMonth }),
     (view, v) => withFundSpend(view, v.fundId, v.amountCents),
     { alsoInvalidate: [wealthKey] },
   );

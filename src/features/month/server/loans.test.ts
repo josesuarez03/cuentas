@@ -2,9 +2,10 @@ import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { ALREADY_RECORDED } from '@/features/month/save-error';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
-import { ClosedMonthError, NotFoundError } from './entries';
+import { ClosedMonthError, ID_REJECTED, NotFoundError } from './entries';
 import { lendMoney, markLoanRepaid, type NewLoan } from './loans';
 import { ensureMonth, findMonth, getMonthView } from './months';
 
@@ -43,6 +44,42 @@ describe('lendMoney', () => {
     await expect(lend({ accountId: other.accounts.principal })).rejects.toThrow(NotFoundError);
     await db.update(s.months).set({ status: 'closed' });
     await expect(lend()).rejects.toThrow(ClosedMonthError);
+  });
+});
+
+describe('lendMoney repetido con el mismo id', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const loanEntries = () => db.select().from(s.entries).where(eq(s.entries.loanId, id));
+
+  it('igual: un solo préstamo con su partida y sin error, también a la vez, ya cobrado o con el mes cerrado', async () => {
+    expect(await Promise.all([1, 2, 3].map(() => lend({ id })))).toEqual([id, id, id]);
+    expect(await loanEntries()).toMatchObject([{ kind: 'loan_out', amountCents: 20000 }]);
+    await markLoanRepaid(db, f.userId, id, '2026-10');
+    await db.update(s.months).set({ status: 'closed' });
+    expect(await lend({ id })).toBe(id);
+    expect(await db.select().from(s.loans)).toHaveLength(1);
+    expect(await loanEntries()).toHaveLength(2);
+  });
+
+  it('con otros datos: dice que ya se había guardado y no lo cambia', async () => {
+    await ensureMonth(db, f.userId, '2026-11');
+    await lend({ id });
+    for (const over of [{ person: 'Ana' }, { amountCents: 20001 }, { accountId: f.accounts.trade }, { note: 'Cena' }, { yearMonth: '2026-11' }]) {
+      await expect(lend({ id, ...over })).rejects.toThrow(new RangeError(ALREADY_RECORDED));
+    }
+    expect(await db.select().from(s.loans)).toMatchObject([{ id, person: 'Juan', amountCents: 20000, note: null }]);
+    expect(await loanEntries()).toHaveLength(1);
+  });
+
+  it('un id de otro usuario se rechaza sin decir que existe y sin dejar nada a medias', async () => {
+    const other = await createFixture(db, 'u2');
+    await ensureMonth(db, other.userId, '2026-10');
+    await lend({ id });
+    await expect(lendMoney(db, other.userId, { id, yearMonth: '2026-10', person: 'Juan', amountCents: 20000, accountId: other.accounts.principal, note: null }))
+      .rejects.toThrow(new RangeError(ID_REJECTED));
+    expect(await db.select().from(s.loans)).toMatchObject([{ userId: f.userId }]);
+    expect(await loanEntries()).toHaveLength(1);
+    expect(await db.select().from(s.categories).where(eq(s.categories.name, 'Préstamos'))).toMatchObject([{ userId: f.userId }]);
   });
 });
 

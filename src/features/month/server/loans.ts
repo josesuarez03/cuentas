@@ -2,12 +2,14 @@ import { and, eq, isNull } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { currentYearMonth, type YearMonth } from '@/lib/year-month';
-import { NotFoundError, openMonth } from './entries';
-import { ensureMonth } from './months';
+import { ID_REJECTED, isSameRecord, NotFoundError, openMonth } from './entries';
+import { ensureMonth, lockUser } from './months';
 
 export const LOANS_CATEGORY = 'Préstamos';
 
 export interface NewLoan {
+  /** Lo pone el cliente, para que repetir el envío no cree otro. */
+  id?: string;
   yearMonth: string;
   person: string;
   amountCents: number;
@@ -24,23 +26,36 @@ async function loansCategoryId(db: Db, userId: string): Promise<string> {
   return created.id;
 }
 
+async function loanAlreadySaved(db: Db, userId: string, id: string, sent: NewLoan): Promise<boolean> {
+  const [stored] = await db.select({
+    yearMonth: s.months.yearMonth, person: s.loans.person, amountCents: s.loans.amountCents,
+    accountId: s.loans.accountId, note: s.loans.note,
+  })
+    .from(s.loans).innerJoin(s.months, eq(s.loans.lentMonthId, s.months.id))
+    .where(and(eq(s.loans.id, id), eq(s.loans.userId, userId)));
+  return isSameRecord(stored, sent);
+}
+
 export async function lendMoney(db: Db, userId: string, input: NewLoan): Promise<string> {
   if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) throw new RangeError('Importe no válido');
-  const month = await openMonth(db, userId, input.yearMonth);
-  const [account] = await db.select({ id: s.bankAccounts.id }).from(s.bankAccounts)
-    .where(and(eq(s.bankAccounts.id, input.accountId), eq(s.bankAccounts.userId, userId)));
-  if (!account) throw new NotFoundError('Cuenta no encontrada');
-
   return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    if (input.id && await loanAlreadySaved(tx, userId, input.id, input)) return input.id;
+    const month = await openMonth(tx, userId, input.yearMonth);
+    const [account] = await tx.select({ id: s.bankAccounts.id }).from(s.bankAccounts)
+      .where(and(eq(s.bankAccounts.id, input.accountId), eq(s.bankAccounts.userId, userId)));
+    if (!account) throw new NotFoundError('Cuenta no encontrada');
     const categoryId = await loansCategoryId(tx, userId);
     const [loan] = await tx.insert(s.loans).values({
+      id: input.id,
       userId,
       person: input.person,
       amountCents: input.amountCents,
       accountId: input.accountId,
       lentMonthId: month.id,
       note: input.note,
-    }).returning({ id: s.loans.id });
+    }).onConflictDoNothing({ target: s.loans.id }).returning({ id: s.loans.id });
+    if (!loan) throw new RangeError(ID_REJECTED);
     await tx.insert(s.entries).values({
       monthId: month.id,
       recurringItemId: null,

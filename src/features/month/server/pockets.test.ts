@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { ALREADY_RECORDED } from '@/features/month/save-error';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
-import { ClosedMonthError, NotFoundError } from './entries';
+import { ClosedMonthError, ID_REJECTED, NotFoundError } from './entries';
 import { ensureMonth, getMonthView } from './months';
-import { addPocketExpense, spendFromFund } from './pockets';
+import { addPocketExpense, spendFromFund, type NewFundSpend, type NewPocketExpense } from './pockets';
 
 let db: Db;
 let f: Fixture;
@@ -71,5 +72,71 @@ describe('spendFromFund', () => {
   it('no deja tocar huchas ajenas', async () => {
     const other = await createFixture(db, 'u2');
     await expect(spendFromFund(db, f.userId, { yearMonth: '2026-10', fundId: other.fundId, amountCents: 1, note: null })).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe('gasto de bolsa repetido con el mismo id', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const add = (over: Partial<NewPocketExpense> = {}) =>
+    addPocketExpense(db, f.userId, { id, yearMonth: '2026-10', pocketId: f.pocketId, amountCents: 1250, note: 'Cine', ...over });
+  const saved = () => db.select().from(s.pocketExpenses);
+
+  it('igual: un solo gasto y sin error, también a la vez o con el mes ya cerrado', async () => {
+    await Promise.all([add(), add(), add()]);
+    await db.update(s.months).set({ status: 'closed' });
+    await add();
+    expect(await saved()).toMatchObject([{ id, amountCents: 1250, note: 'Cine' }]);
+  });
+
+  it('con otros datos: dice que ya se había guardado y no lo cambia', async () => {
+    await ensureMonth(db, f.userId, '2026-11');
+    const [other] = await db.insert(s.pockets).values({ userId: f.userId, name: 'Viajes', accountId: f.accounts.principal, monthlyLimitCents: 1 }).returning();
+    await add();
+    for (const over of [{ amountCents: 1251 }, { note: null }, { pocketId: other.id }, { yearMonth: '2026-11' }]) {
+      await expect(add(over)).rejects.toThrow(new RangeError(ALREADY_RECORDED));
+    }
+    expect(await saved()).toMatchObject([{ id, pocketId: f.pocketId, amountCents: 1250, note: 'Cine' }]);
+  });
+
+  it('un id de otro usuario se rechaza sin decir que existe', async () => {
+    const other = await createFixture(db, 'u2');
+    await ensureMonth(db, other.userId, '2026-10');
+    await add();
+    await expect(addPocketExpense(db, other.userId, { id, yearMonth: '2026-10', pocketId: other.pocketId, amountCents: 1250, note: 'Cine' }))
+      .rejects.toThrow(new RangeError(ID_REJECTED));
+    expect(await saved()).toMatchObject([{ pocketId: f.pocketId }]);
+  });
+});
+
+describe('gasto de hucha repetido con el mismo id', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const spend = (over: Partial<NewFundSpend> = {}) =>
+    spendFromFund(db, f.userId, { id, yearMonth: '2026-10', fundId: f.fundId, amountCents: 4000, note: 'Regalo', ...over });
+  const saved = async () => (await db.select().from(s.fundMovements)).filter((m) => m.amountCents < 0);
+
+  it('igual: un solo gasto y sin error, aunque el saldo ya no llegue para otro, a la vez o con el mes ya cerrado', async () => {
+    await Promise.all([spend(), spend(), spend()]);
+    await db.update(s.months).set({ status: 'closed' });
+    await spend();
+    expect(await saved()).toMatchObject([{ id, amountCents: -4000, note: 'Regalo' }]);
+  });
+
+  it('con otros datos: dice que ya se había guardado y no lo cambia', async () => {
+    await ensureMonth(db, f.userId, '2026-11');
+    const [other] = await db.insert(s.funds).values({ ...(await db.select().from(s.funds))[0], id: undefined, name: 'Otra' }).returning();
+    await spend();
+    for (const over of [{ amountCents: 100 }, { note: null }, { fundId: other.id }, { yearMonth: '2026-11' }]) {
+      await expect(spend(over)).rejects.toThrow(new RangeError(ALREADY_RECORDED));
+    }
+    expect(await saved()).toMatchObject([{ id, fundId: f.fundId, amountCents: -4000, note: 'Regalo' }]);
+  });
+
+  it('un id de otro usuario se rechaza sin decir que existe', async () => {
+    const other = await createFixture(db, 'u2');
+    await ensureMonth(db, other.userId, '2026-10');
+    await spend();
+    await expect(spendFromFund(db, other.userId, { id, yearMonth: '2026-10', fundId: other.fundId, amountCents: 4000, note: 'Regalo' }))
+      .rejects.toThrow(new RangeError(ID_REJECTED));
+    expect(await saved()).toMatchObject([{ fundId: f.fundId }]);
   });
 });

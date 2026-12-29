@@ -9,6 +9,7 @@ import { toResult, type ActionResult } from './action-result';
 import { lendMoney, markLoanRepaid, type NewLoan } from './loans';
 
 const loanSchema = z.object({
+  id: z.uuid(),
   yearMonth: z.string().refine(isYearMonth),
   person: z.string().trim().min(1).max(40),
   amountCents: positiveCents,
@@ -16,7 +17,7 @@ const loanSchema = z.object({
   note: optionalNote,
 });
 
-export async function lendMoneyAction(input: NewLoan): Promise<ActionResult> {
+export async function lendMoneyAction(input: NewLoan & { id: string }): Promise<ActionResult> {
   const user = await requireUser();
   const parsed = loanSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Revisa los datos del préstamo.' };

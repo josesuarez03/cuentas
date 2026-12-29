@@ -7,8 +7,9 @@ import { createTestDb, recordQueries } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
 import { deleteEntry, updateEntry } from './edit-entries';
 import { addOneOffEntry } from './entries';
+import { lendMoney } from './loans';
 import { ensureMonth } from './months';
-import { spendFromFund } from './pockets';
+import { addPocketExpense, spendFromFund } from './pockets';
 
 let db: Db;
 let f: Fixture;
@@ -27,6 +28,8 @@ const dinner = () => addOneOffEntry(db, f.userId, {
 describe('bloqueo del usuario antes de leer', () => {
   const cases: [string, string, (db: Db) => Promise<unknown>][] = [
     ['spendFromFund', 'fund_movements', (d) => spendFromFund(d, f.userId, { yearMonth: '2027-02', fundId: f.fundId, amountCents: 100, note: null })],
+    ['addPocketExpense', 'pocket_expenses', (d) => addPocketExpense(d, f.userId, { yearMonth: '2027-02', pocketId: f.pocketId, amountCents: 100, note: null })],
+    ['lendMoney', 'loans', (d) => lendMoney(d, f.userId, { yearMonth: '2027-02', person: 'Juan', amountCents: 100, accountId: f.accounts.principal, note: null })],
     ['deleteEntry', 'entries', async (d) => deleteEntry(d, f.userId, (await gasEntry()).id, 'following')],
     ['updateEntry', 'entries', async (d) => {
       const { id, categoryId, accountId } = await gasEntry();

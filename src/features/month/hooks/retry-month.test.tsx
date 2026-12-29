@@ -38,10 +38,10 @@ const month = (yearMonth: string) => ({
 type Mutation = { mutate: (vars: never) => void };
 const patch = { name: 'Gym', amountCents: 3500, categoryId: 'cat', accountId: 'acc' };
 const cases: [string, (ym: string) => Mutation, unknown, ReturnType<typeof vi.fn>, unknown[]][] = [
-  ['gasto de bolsa', (ym) => useAddPocketExpense(ym), { pocketId: 'p1', amountCents: 500, note: null }, vi.mocked(addPocketExpenseAction),
-    [{ pocketId: 'p1', amountCents: 500, note: null, yearMonth: FROM }]],
-  ['gasto de hucha', (ym) => useSpendFromFund(ym), { fundId: 'f1', amountCents: 500, note: null }, vi.mocked(spendFromFundAction),
-    [{ fundId: 'f1', amountCents: 500, note: null, yearMonth: FROM }]],
+  ['gasto de bolsa', (ym) => useAddPocketExpense(ym), { id: 'x1', pocketId: 'p1', amountCents: 500, note: null }, vi.mocked(addPocketExpenseAction),
+    [{ id: 'x1', pocketId: 'p1', amountCents: 500, note: null, yearMonth: FROM }]],
+  ['gasto de hucha', (ym) => useSpendFromFund(ym), { id: 'x1', fundId: 'f1', amountCents: 500, note: null }, vi.mocked(spendFromFundAction),
+    [{ id: 'x1', fundId: 'f1', amountCents: 500, note: null, yearMonth: FROM }]],
   ['editar', (ym) => useUpdateEntry(ym), { entry, patch }, vi.mocked(updateEntryAction), ['e1', patch]],
   ['eliminar', (ym) => useDeleteEntry(ym, () => {}), { entry, scope: 'month' }, vi.mocked(deleteEntryAction), ['e1', 'month']],
   ['confirmar', (ym) => useConfirmIncome(ym), { entryId: 'n1', amountCents: 500 }, vi.mocked(confirmIncomeAction), ['n1', 500]],

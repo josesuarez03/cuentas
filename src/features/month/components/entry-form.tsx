@@ -76,6 +76,7 @@ export function EntryForm({ ym, kind, catalog, onDone, onCardChosen }: {
         saved();
       } catch {
         setError(SAVE_ERROR);
+        void refresh(); // puede que sí se guardara
       }
     },
   });

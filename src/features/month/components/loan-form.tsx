@@ -2,7 +2,7 @@
 
 import { useForm } from '@tanstack/react-form';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { monthKey } from '@/features/month/hooks/use-month';
 import { SAVE_ERROR } from '@/features/month/save-error';
 import { lendMoneyAction } from '@/features/month/server/loan-actions';
@@ -21,6 +21,12 @@ export function LoanForm({ ym, accounts, onDone }: {
   const online = useOnline();
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  /** El del préstamo que se crea. Un reintento lo repite, y así el servidor sabe si ya lo guardó. */
+  const id = useRef<string | null>(null);
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: monthKey(ym) }),
+    qc.invalidateQueries({ queryKey: wealthKey }),
+  ]);
 
   const form = useForm({
     defaultValues: {
@@ -31,8 +37,10 @@ export function LoanForm({ ym, accounts, onDone }: {
     },
     onSubmit: async ({ value }) => {
       setError(null);
+      id.current ??= crypto.randomUUID();
       try {
         const result = await lendMoneyAction({
+          id: id.current,
           yearMonth: ym,
           person: value.person.trim(),
           amountCents: parseEuros(value.amount) ?? 0,
@@ -41,15 +49,16 @@ export function LoanForm({ ym, accounts, onDone }: {
         });
         if (!result.ok) {
           setError(result.error);
+          void refresh(); // puede que ya estuviera guardado
           return;
         }
-        await Promise.all([
-          qc.invalidateQueries({ queryKey: monthKey(ym) }),
-          qc.invalidateQueries({ queryKey: wealthKey }),
-        ]);
+        await refresh();
+        form.reset();
+        id.current = null;
         onDone();
       } catch {
         setError(SAVE_ERROR);
+        void refresh();
       }
     },
   });

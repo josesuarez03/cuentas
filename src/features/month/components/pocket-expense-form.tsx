@@ -1,6 +1,7 @@
 'use client';
 
 import { useForm } from '@tanstack/react-form';
+import { useRef } from 'react';
 import { useAddPocketExpense } from '@/features/month/hooks/use-pocket-mutations';
 import type { PocketView } from '@/features/month/domain/month-view';
 import { Button } from '@/shared/components/ui/button';
@@ -16,11 +17,17 @@ export function PocketExpenseForm({ ym, pockets, defaultPocketId, onDone }: {
 }) {
   const online = useOnline();
   const add = useAddPocketExpense(ym);
+  /** Hasta que se guarda es el mismo: un segundo toque mientras se cierra no apunta otro gasto. */
+  const id = useRef<string | null>(null);
 
   const form = useForm({
     defaultValues: { pocketId: defaultPocketId ?? pockets[0]?.id ?? '', amount: '', note: '' },
     onSubmit: ({ value }) => {
-      add.mutate({ pocketId: value.pocketId, amountCents: parseEuros(value.amount) ?? 0, note: value.note.trim() || null });
+      id.current ??= crypto.randomUUID();
+      add.mutate(
+        { id: id.current, pocketId: value.pocketId, amountCents: parseEuros(value.amount) ?? 0, note: value.note.trim() || null },
+        { onSuccess: () => { id.current = null; } },
+      );
       onDone();
     },
   });

@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { ALREADY_SAVED } from '@/features/month/save-error';
+import { ALREADY_RECORDED, ALREADY_SAVED } from '@/features/month/save-error';
 import { addMonths, type YearMonth } from '@/lib/year-month';
 import { findMonth, lockUser, openMonthsFrom } from './months';
 
@@ -86,6 +86,13 @@ export interface NewOneOffEntry {
 
 /** El id ya existe y no es del usuario. */
 export const ID_REJECTED = 'No se ha podido guardar. Cierra y vuelve a intentarlo.';
+
+/** Si `stored`, lo guardado con el id que se repite, es lo mismo que se envía. Con otros datos no se da por bueno. */
+export function isSameRecord<T extends object>(stored: T | undefined, sent: NoInfer<T>): boolean {
+  if (!stored) return false;
+  if ((Object.keys(stored) as (keyof T)[]).every((key) => stored[key] === sent[key])) return true;
+  throw new RangeError(ALREADY_RECORDED);
+}
 
 /** Si un intento anterior con este id sí se guardó. Con el usuario bloqueado: así no hay otro a la vez. */
 async function entryAlreadySaved(db: Db, userId: string, id: string, sent: NewOneOffEntry): Promise<boolean> {
