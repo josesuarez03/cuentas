@@ -26,12 +26,24 @@ const TITLES: Record<Step['screen'], string> = {
 const noSubscribe = () => () => {};
 
 /** En la app instalada en iPhone o iPad, Google abre otra web y al cerrarla se pierde la sesión: no se ofrece. */
-function GoogleOption({ next }: { next: string }) {
-  const installedIos = useSyncExternalStore(noSubscribe, () => isInstalledIos(currentPlatform()), () => false);
-  if (installedIos) return null;
-  // El servidor no sabe dónde se abre: hasta que carga la página, en iOS instalada lo oculta el CSS.
+const useInstalledIos = () => useSyncExternalStore(noSubscribe, () => isInstalledIos(currentPlatform()), () => false);
+// El servidor no sabe dónde se abre: hasta que carga la página, en iOS instalada lo oculta el CSS.
+const HIDDEN_IF_INSTALLED_IOS = 'supports-[-webkit-touch-callout:none]:[@media(display-mode:standalone)]:hidden';
+
+function GoogleError() {
+  const installedIos = useInstalledIos();
   return (
-    <div className="flex flex-col gap-4 supports-[-webkit-touch-callout:none]:[@media(display-mode:standalone)]:hidden">
+    <FormError>
+      Este email no tiene acceso.
+      {!installedIos && <span className={HIDDEN_IF_INSTALLED_IOS}> Entra con la cuenta de Google autorizada.</span>}
+    </FormError>
+  );
+}
+
+function GoogleOption({ next }: { next: string }) {
+  if (useInstalledIos()) return null;
+  return (
+    <div className={`flex flex-col gap-4 ${HIDDEN_IF_INSTALLED_IOS}`}>
       <div className="flex items-center gap-3 text-[13px] text-ink-muted">
         <span className="h-px flex-1 bg-line" /><span>o</span><span className="h-px flex-1 bg-line" />
       </div>
@@ -43,6 +55,7 @@ function GoogleOption({ next }: { next: string }) {
 /** `next` llega ya validado con `safeNext`. */
 export function AuthScreen({ next, googleError = false }: { next: string; googleError?: boolean }) {
   const [step, setStep] = useState<Step>({ screen: 'login' });
+  const [submitted, setSubmitted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const shown = useRef(step.screen);
@@ -72,12 +85,13 @@ export function AuthScreen({ next, googleError = false }: { next: string; google
   }
   const signup = (email?: string) => setStep({ screen: 'signup', email });
 
+  // Los avisos con los que se llega se quitan al enviar cualquier formulario: ya no hablan de lo último que se ha hecho.
   return (
-    <section className="flex flex-col gap-4" onSubmit={() => setNotice(null)}>
+    <section className="flex flex-col gap-4" onSubmit={() => { setSubmitted(true); setNotice(null); }}>
       <h2 ref={title} tabIndex={-1} className="text-xl font-semibold text-ink outline-none">{TITLES[step.screen]}</h2>
       {step.screen === 'login' && (
         <>
-          {googleError && <FormError>Este email no tiene acceso. Entra con la cuenta de Google autorizada.</FormError>}
+          {googleError && !submitted && <GoogleError />}
           {notice && <FormError>{notice}</FormError>}
           {/* `key`: el email guardado llega con el formulario ya montado. */}
           <LoginForm key={step.email} email={step.email} onDone={enter} onForgot={(email) => setStep({ screen: 'reset', email })} />

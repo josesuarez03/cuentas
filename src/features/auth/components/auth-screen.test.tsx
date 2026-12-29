@@ -148,6 +148,37 @@ describe('Entrar', () => {
   });
 });
 
+describe('aviso de Google', () => {
+  it('se quita al enviar la contraseña: solo queda el error nuevo', async () => {
+    actions.loginAction.mockResolvedValue({ ok: false, error: 'El email o la contraseña no son correctos.' });
+    show({ googleError: true });
+    await userEvent.type(input('Email'), EMAIL);
+    await userEvent.type(input('Contraseña'), 'otra-clave');
+    await press('Entrar');
+    expect((await screen.findByText('El email o la contraseña no son correctos.')).getAttribute('role')).toBe('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('tampoco vuelve si se ha enviado otro formulario', async () => {
+    actions.requestCodeAction.mockResolvedValue({ ok: false, error: 'No hemos podido enviar el código. Inténtalo de nuevo.' });
+    show({ googleError: true });
+    await press('He olvidado mi contraseña');
+    await userEvent.type(input('Email'), EMAIL);
+    await press('Continuar');
+    await screen.findByRole('alert');
+    await press('Volver a Entrar');
+    expect(await heading('Entrar')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('en la app instalada en iPhone no manda a Google', () => {
+    define('userAgent', IPHONE);
+    setStandalone(true);
+    show({ googleError: true });
+    expect(screen.getByRole('alert').textContent).toBe('Este email no tiene acceso.');
+  });
+});
+
 describe('Crear cuenta', () => {
   async function open() {
     show();
