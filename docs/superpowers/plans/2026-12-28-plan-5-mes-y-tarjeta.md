@@ -346,7 +346,7 @@ flowsOfPurchase(p: { accountId: string; payerAccountId: string | null; purchaseD
 useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMutation
 ```
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - `SwipeRow`: el contenido es un botón con nombre `label`; Intro llama a `onPress`. Las acciones ocultas no reciben tabulación ni las lee el lector (`tabIndex -1`, `aria-hidden`). Con `disabled` no hay botón ni acciones.
   - Abrir una segunda fila cierra la primera.
   - `EditEntrySheet`: precarga los cuatro campos y guarda el `EntryPatch`; en un préstamo solo se edita el importe; con `locked`, muestra «Este préstamo no se puede editar aquí.» sin Guardar ni Eliminar. «Eliminar» está al final.
@@ -354,10 +354,10 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
   - Eliminar una recurrente abre el diálogo «¿Eliminar Spotify?» con «Solo este mes», «También los siguientes» y «Cancelar».
   - Si el servidor responde «Partida no encontrada», se muestra ese texto y se invalida el mes.
   - Mes cerrado o sin conexión: filas sin interacción.
-- [ ] **Step 2:** `pnpm test src/features/month src/shared` → FAIL.
-- [ ] **Step 3: Implementa `SwipeRow`** con desplazamiento nativo: contenedor `overflow-x-auto snap-x snap-mandatory overscroll-x-contain` sin barra visible; contenido `w-full shrink-0 snap-start`; acciones detrás con `snap-end`, cada una ≥ 72 px de ancho. Abierta = `scrollLeft > 0`; cerrar = `scrollTo({ left: 0 })`, sin animación con `prefers-reduced-motion`. Tocar una fila abierta la cierra en lugar de editar.
-- [ ] **Step 4:** Monta la hoja (abajo en móvil, derecha en escritorio, como `AddEntrySheet`) y conecta `CategoryList`. Las filas con `purchaseId` llaman a `onPurchase(entry)`; hasta la Task 10 no hacen nada. Una mutación que afecte a recurrentes invalida todas las consultas `['month']`.
-- [ ] **Step 5:** `pnpm test`, luego `pnpm tsc --noEmit` → PASS. Commit `feat: deslizar para editar o eliminar en Mes`.
+- [x] **Step 2:** `pnpm test src/features/month src/shared` → FAIL.
+- [x] **Step 3: Implementa `SwipeRow`** con desplazamiento nativo: contenedor `overflow-x-auto snap-x snap-mandatory overscroll-x-contain` sin barra visible; contenido `w-full shrink-0 snap-start`; acciones detrás con `snap-end`, cada una ≥ 72 px de ancho. Abierta = `scrollLeft > 0`; cerrar = `scrollTo({ left: 0 })`, sin animación con `prefers-reduced-motion`. Tocar una fila abierta la cierra en lugar de editar.
+- [x] **Step 4:** Monta la hoja (abajo en móvil, derecha en escritorio, como `AddEntrySheet`) y conecta `CategoryList`. Las filas con `purchaseId` llaman a `onPurchase(entry)`; hasta la Task 10 no hacen nada. Una mutación que afecte a recurrentes invalida todas las consultas `['month']`.
+- [x] **Step 5:** `pnpm test`, luego `pnpm tsc --noEmit` → PASS. Commit `feat: deslizar para editar o eliminar en Mes`.
 
 ---
 
