@@ -16,7 +16,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <script dangerouslySetInnerHTML={{ __html: SAVED_STEP_SCRIPT }} />
       <OfflineBanner />
       <main className="flex flex-1 justify-center px-4 pt-16 pb-10 sm:items-center sm:px-6 sm:py-10">
-        <div className="group flex w-full max-w-sm flex-col gap-8 in-data-paso-guardado:invisible has-data-portada:mt-auto sm:has-data-portada:mt-0">
+        <div className="group flex w-full max-w-sm flex-col gap-8 has-data-portada:mt-auto in-data-paso-guardado:mt-0! sm:has-data-portada:mt-0">
           <header>
             <h1 className="text-[40px] leading-[44px] font-semibold tracking-[-0.03em] text-ink">Kuadrix</h1>
             <div aria-hidden className="mt-2 h-1 w-full border-y border-ink" />
@@ -24,7 +24,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </header>
 
           {/* Solo en la portada: con el formulario no cabría todo en la pantalla. */}
-          <div aria-hidden="true" className="hidden rounded-lg border border-line bg-surface px-4 py-3 text-[15px] tabular-nums group-has-data-portada:block">
+          <div aria-hidden="true" className="hidden rounded-lg border border-line bg-surface px-4 py-3 text-[15px] tabular-nums group-has-data-portada:block in-data-paso-guardado:hidden!">
             {LEDGER_ROWS.map((row) => (
               <div key={row.label} className="flex items-baseline gap-3 py-1">
                 <span className="w-4 text-ink-muted">{row.op}</span>
@@ -43,7 +43,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </div>
 
           <div className="flex flex-col gap-3">
-            <AuthScreen next={safeNext(next)} googleError={!!error} />
+            <div className="in-data-paso-guardado:invisible"><AuthScreen next={safeNext(next)} googleError={!!error} /></div>
             <p className="text-center text-[13px] text-ink-muted">Solo para cuentas autorizadas.</p>
           </div>
         </div>

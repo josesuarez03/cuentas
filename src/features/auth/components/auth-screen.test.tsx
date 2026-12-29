@@ -11,7 +11,8 @@ import { AuthScreen } from './auth-screen';
 
 const actions = vi.hoisted(() => ({ loginAction: vi.fn(), requestCodeAction: vi.fn(), completeCodeAction: vi.fn() }));
 vi.mock('@/features/auth/server/actions', () => actions);
-vi.mock('@/features/auth/auth-client', () => ({ authClient: { getSession: vi.fn(), signIn: { social: vi.fn() } } }));
+const auth = vi.hoisted(() => ({ getSession: vi.fn(), signIn: { social: vi.fn() } }));
+vi.mock('@/features/auth/auth-client', () => ({ authClient: auth }));
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
 const EMAIL = 'ana@e2e.kuadrix.test';
@@ -51,7 +52,7 @@ describe('portada', () => {
     expect(document.activeElement).toBe(document.body);
     await press('Iniciar sesión');
     expect(document.activeElement).toBe(await heading('Entrar'));
-    await press('Volver');
+    fireEvent.click(button('Volver')); // sin puntero: un toque tan seguido se ignora
     expect(screen.queryByRole('heading')).toBeNull();
     expect(document.activeElement).toBe(button('Iniciar sesión'));
   });
@@ -70,6 +71,54 @@ describe('portada', () => {
     html.innerHTML = renderToString(<AuthScreen next="/inicio" googleError />);
     expect(html.querySelector('h2')?.textContent).toBe('Entrar');
     expect(html.querySelector('form')?.method).toBe('post'); // el formulario nunca iría en la URL
+  });
+});
+
+describe('doble toque en «Iniciar sesión»', () => {
+  const tap = (name: string) => fireEvent.click(button(name), { detail: 1 });
+
+  it('el segundo toque no activa nada del formulario; pasado un momento, sí', async () => {
+    show();
+    tap('Iniciar sesión');
+    for (const name of ['Entrar con Google', 'Crear cuenta', 'Volver']) {
+      tap(name);
+      expect(screen.getByRole('heading', { name: 'Entrar' })).toBeTruthy();
+    }
+    expect(button('Entrar con Google').disabled).toBe(false);
+    expect(auth.signIn.social).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 450));
+    tap('Volver');
+    expect(button('Iniciar sesión')).toBeTruthy();
+  });
+
+  it('con el teclado se puede seguir enseguida', () => {
+    show();
+    tap('Iniciar sesión');
+    fireEvent.click(button('Volver'), { detail: 0 });
+    expect(button('Iniciar sesión')).toBeTruthy();
+  });
+});
+
+describe('al volver a la app', () => {
+  const comeBack = () => act(async () => { window.dispatchEvent(new Event('focus')); });
+
+  it.each([['la portada', show], ['Entrar', openForm]])('con sesión, desde %s entra en el destino pendiente', async (_, open) => {
+    auth.getSession.mockResolvedValue({ data: { session: { id: 's1' } }, error: null });
+    open();
+    await comeBack();
+    expect(auth.getSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/mes/2026-10?confirmar=e1');
+  });
+
+  it('sin sesión, Google deja de estar en «Abriendo Google…»', async () => {
+    auth.signIn.social.mockReturnValue(new Promise(() => {}));
+    auth.getSession.mockResolvedValue({ data: null, error: null });
+    openForm();
+    await press('Entrar con Google');
+    expect(button('Abriendo Google…').disabled).toBe(true);
+    await comeBack();
+    expect(button('Entrar con Google').disabled).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
   });
 });
 
@@ -139,6 +188,20 @@ describe('Entrar', () => {
     expect(input('Email').value).toBe(EMAIL);
     expect(button('He olvidado mi contraseña')).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('mientras se envía no deja irse con «Volver» ni «Crear cuenta»', async () => {
+    let answer!: (v: unknown) => void;
+    actions.loginAction.mockReturnValue(new Promise((r) => { answer = r; }));
+    openForm();
+    await userEvent.type(input('Email'), EMAIL);
+    await userEvent.type(input('Contraseña'), 'otra-clave');
+    await press('Entrar');
+    fireEvent.submit(input('Email').form!); // repetido: no lo desbloquea
+    await act(async () => {});
+    for (const name of ['Volver', 'Crear cuenta']) expect(button(name).disabled).toBe(true);
+    await act(async () => { answer({ ok: false, error: 'El email o la contraseña no son correctos.' }); });
+    for (const name of ['Volver', 'Crear cuenta']) expect(button(name).disabled).toBe(false);
   });
 
   it('si se corta la red avisa y se puede repetir', async () => {
@@ -426,6 +489,20 @@ describe('antes de cargar la app', () => {
     show();
     expect(marked()).toBe(false);
     expect(document.activeElement).toBe(await heading(title));
+  });
+
+  it('si la app no llega a cargar, la página se enseña sola a los 4 s', () => {
+    vi.useFakeTimers();
+    try {
+      savePendingCode({ mode: 'reset', email: EMAIL, expiresAt: inMinutes(8) });
+      arrive();
+      vi.advanceTimersByTime(3_900);
+      expect(marked()).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(marked()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('con el almacenamiento bloqueado no falla ni oculta nada', () => {

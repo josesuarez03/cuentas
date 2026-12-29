@@ -8,7 +8,12 @@ import { useOnline } from '@/shared/hooks/use-online';
 import { EmailField, FormError } from './field';
 import { PasswordField } from './password-field';
 
-export function LoginForm({ email, onDone, onForgot }: { email?: string; onDone: () => void; onForgot: (email: string) => void }) {
+export function LoginForm({ email, onSending, onDone, onForgot }: {
+  email?: string;
+  onSending: (sending: boolean) => void;
+  onDone: () => void;
+  onForgot: (email: string) => void;
+}) {
   const form = useRef<HTMLFormElement>(null);
   const online = useOnline();
   const { busy, failure, run } = useAuthRequest<'login'>();
@@ -16,8 +21,10 @@ export function LoginForm({ email, onDone, onForgot }: { email?: string; onDone:
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    onSending(true);
     const result = await run('login', () => loginAction({ email: typed('email'), password: typed('password') }), { hold: true });
     if (result?.ok) onDone();
+    else if (result) onSending(false); // null: el primer envío sigue en marcha
   }
 
   // method="post": si se envía antes de que cargue la página, la contraseña no acaba en la URL.

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { useOnline } from '@/shared/hooks/use-online';
 import { authClient } from '@/features/auth/auth-client';
@@ -19,46 +19,17 @@ function GoogleMark() {
   );
 }
 
-export function LoginButton({ callbackURL }: { callbackURL: string }) {
-  const [loading, setLoading] = useState(false);
+/** `opening` lo guarda quien lo usa: al volver de Google sin sesión, el botón se puede pulsar otra vez. */
+export function LoginButton({ callbackURL, opening, onOpening }: {
+  callbackURL: string;
+  opening: boolean;
+  onOpening: (opening: boolean) => void;
+}) {
   const [failed, setFailed] = useState(false);
   const online = useOnline();
-  const checking = useRef(false);
-
-  // PWA de iPhone: Google se abre en una ventana aparte que comparte cookies; al cerrarla,
-  // esta página sigue en /login. Al volver a verla, si ya hay sesión, entramos.
-  useEffect(() => {
-    async function check() {
-      if (checking.current) return;
-      checking.current = true;
-      try {
-        const { data } = await authClient.getSession();
-        if (data?.session) {
-          window.location.replace(callbackURL);
-          return;
-        }
-      } catch {
-        // Sin red: seguimos en /login.
-      } finally {
-        checking.current = false;
-      }
-      setLoading(false);
-    }
-    const onVisibility = () => { if (document.visibilityState === 'visible') void check(); };
-    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) void check(); };
-    const onFocus = () => void check();
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [callbackURL]);
 
   async function open() {
-    setLoading(true);
+    onOpening(true);
     setFailed(false);
     await clearDeviceData();
     try {
@@ -67,7 +38,7 @@ export function LoginButton({ callbackURL }: { callbackURL: string }) {
     } catch {
       // Sin red: el mismo aviso.
     }
-    setLoading(false);
+    onOpening(false);
     setFailed(true);
   }
 
@@ -77,11 +48,11 @@ export function LoginButton({ callbackURL }: { callbackURL: string }) {
       <Button
         variant="outline"
         className="h-12 w-full gap-3 border-ink/30 bg-surface text-base font-medium text-ink hover:bg-surface-sunk hover:text-ink dark:border-ink/30 dark:bg-surface dark:hover:bg-surface-sunk"
-        disabled={loading || !online}
+        disabled={opening || !online}
         onClick={open}
       >
         <GoogleMark />
-        {loading ? 'Abriendo Google…' : 'Entrar con Google'}
+        {opening ? 'Abriendo Google…' : 'Entrar con Google'}
       </Button>
     </>
   );

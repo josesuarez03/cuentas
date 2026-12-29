@@ -5,8 +5,8 @@ import { SESSION_COOKIE } from './support/session';
 
 const DAY_S = 86_400;
 
-/** De la portada a Entrar. */
-const openForm = (page: Page) => page.getByRole('button', { name: 'Iniciar sesión' }).click();
+/** De la portada a Entrar. Con el teclado: tras un toque, el formulario ignora otros durante 400 ms. */
+const openForm = (page: Page) => page.getByRole('button', { name: 'Iniciar sesión' }).press('Enter');
 
 async function login(page: Page, email: string, password: string) {
   await page.getByLabel('Email').fill(email);
