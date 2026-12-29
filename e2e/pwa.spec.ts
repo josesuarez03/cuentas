@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ANA, readE2eData } from './support/fixtures';
+import { editAmount, isAction } from './support/month';
 
 // Espera explícita a que el service worker haya guardado estas URL (no `networkidle`: el SW mantiene la red ocupada).
 async function expectCached(page: Page, paths: string[]) {
@@ -36,15 +37,13 @@ test.describe('con sesión', () => {
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload();
     await page.getByRole('button', { name: /^Piso/ }).click();
-    await page.getByRole('button', { name: 'Editar importe de Alquiler' }).click();
-    await page.getByRole('textbox', { name: 'Importe de Alquiler' }).fill('910,00');
-    const saved = page.waitForResponse((r) => r.request().method() === 'POST' && !!r.request().headers()['next-action']);
-    await page.keyboard.press('Enter');
+    const saved = page.waitForResponse((r) => isAction(r.request()));
+    await editAmount(page, 'Alquiler', '910,00');
     expect((await saved).ok()).toBe(true);
-    await expect(page.getByRole('button', { name: 'Editar importe de Alquiler' })).toContainText('910,00');
+    await expect(page.getByRole('button', { name: 'Editar Alquiler' })).toContainText('910,00');
     await page.reload();
     await page.getByRole('button', { name: /^Piso/ }).click();
-    await expect(page.getByRole('button', { name: 'Editar importe de Alquiler' })).toContainText('910,00');
+    await expect(page.getByRole('button', { name: 'Editar Alquiler' })).toContainText('910,00');
   });
 
   test('sin conexión: últimos datos, aviso y edición desactivada', async ({ page, context }) => {
@@ -64,7 +63,8 @@ test.describe('con sesión', () => {
 
     await page.goto('/mes');
     await page.getByRole('button', { name: /^Piso/ }).click();
-    await expect(page.getByRole('button', { name: 'Editar importe de Alquiler' })).toHaveCount(0);
+    await expect(page.getByText(/^Alquiler/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Editar Alquiler' })).toHaveCount(0);
 
     await page.goto('/ajustes');
     await expect(page.getByRole('switch', { name: 'Avisos por correo' })).toBeDisabled();

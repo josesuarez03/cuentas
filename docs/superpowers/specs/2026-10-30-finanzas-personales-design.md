@@ -61,6 +61,8 @@ Datos iniciales de ejemplo (Jose): cuentas BBVA principal, BBVA ahorro, Trade (`
 ## 5. Reglas de negocio
 
 ### 5.1 Generación de un mes
+> Ampliado en [Mes del 28 al 27 y tarjeta desglosada](2026-12-28-mes-y-tarjeta-design.md), secciones 4 (el mes va del 28 al 27), 5.4 (recurrente nueva) y 6 (compras con tarjeta). Donde se contradigan, manda ese.
+
 Al abrir el mes `M`, por cada `recurring_item` activo:
 
 | Frecuencia | Se incluye si… |
@@ -80,6 +82,8 @@ Al abrir el mes `M`, por cada `recurring_item` activo:
 Editar una entrada solo afecta a ese mes. Por la regla 5.1, los meses siguientes heredarán el nuevo importe. Ej.: la luz pasa de 45 a 52 en abril → mayo nace con 52.
 
 ### 5.3 Día de cobro
+> Cambiado en [Mes del 28 al 27 y tarjeta desglosada](2026-12-28-mes-y-tarjeta-design.md), sección 4.1: un cobro de día ≥ 28 pertenece al mes que abre.
+
 Fecha = día `payday_day` del mes. Mientras caiga en sábado, domingo o festivo de `ES-MD`: un día antes (`before`, por defecto) o después (`after`).
 Ej.: 27/12/2026 es domingo → 26 sábado → 25 Navidad → **24/12 jueves**.
 La nómina cobrada pertenece al mismo mes (cobro 27/10 → octubre).
@@ -100,6 +104,8 @@ Los gastos que salen de una hucha (movimiento negativo) no cuentan en Gastos del
 Prestar crea `loan` + entrada `loan_out` en el mes actual. Marcar cobrado crea entrada `loan_repayment` (ingreso) en el mes en que se cobra y rellena `repaid_month_id`.
 
 ### 5.6 Patrimonio
+> Ampliado en [Mes del 28 al 27 y tarjeta desglosada](2026-12-28-mes-y-tarjeta-design.md), secciones 6.4 (deuda y recibo de la tarjeta) y 8 (cuentas por banco).
+
 - Saldo real: último `balance_snapshot` de la cuenta.
 - Saldo estimado: saldo real + flujos netos registrados en esa cuenta con fecha posterior al snapshot (ingresos, gastos, ahorro asignado, movimientos de huchas y bolsas).
 - Total = suma de saldos estimados (la tarjeta de crédito resta).
@@ -134,6 +140,8 @@ Los push/email solo se envían para la nómina (sección 6); el resto se ve en I
 **Confirmar nómina:** el aviso enlaza a `/mes/YYYY-MM?confirmar={entry_id}` → diálogo con importe precargado → Confirmar o editar neto (ej. 1790 por IRPF). El nuevo importe se hereda en los meses siguientes (5.1).
 
 ## 7. Pantallas
+
+> Cambiado en [Mes del 28 al 27 y tarjeta desglosada](2026-12-28-mes-y-tarjeta-design.md), secciones 5 (gestos y edición), 6.3 (tarjeta en el mes), 7 (Recurrentes y Cuotas), 8 (cuentas por banco) y 9 (teclado numérico).
 
 Diseño elegido: **opción C** del lienzo «Cuentas — Pantallas» (mezcla de dashboard + lista corta). Sistema de diseño: «Cuentas».
 

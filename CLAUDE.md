@@ -23,6 +23,7 @@ Web personal de presupuesto mensual para Jose y su pareja (cada uno con sus dato
 
 - Node 22+, pnpm, Next.js 15 (App Router), TypeScript estricto.
 - Importes en céntimos enteros; meses `YYYY-MM`; zona `Europe/Madrid`.
+- El mes va del 28 al 27: enero de 2027 es del 28/12/2026 al 27/01/2027. Usa `src/lib/year-month.ts`, no el mes natural.
 - Formato `es-ES` (`1.870,00 €`); ingresos con `+`, gastos con `−` (U+2212).
 - Toda consulta filtra por `userId` de la sesión, en servidor. Solo entran emails de `ALLOWED_EMAILS`.
 - Datos del servidor en TanStack Query; Zustand solo para estado de UI.
@@ -35,4 +36,5 @@ Web personal de presupuesto mensual para Jose y su pareja (cada uno con sus dato
 
 - `pnpm dev` · `pnpm test` · `pnpm tsc --noEmit` · `pnpm build`
 - `pnpm db:generate` · `pnpm db:migrate` · `pnpm seed`
+- `pnpm move-payroll` (muestra los cambios) · `pnpm move-payroll --apply` (los guarda): pasa las nóminas de día ≥ 28 al mes que abren. Se usa una vez, solo hasta el 27/01/2027, y lo ejecuta Jose: usa la base de `.env.local`.
 - `pnpm tsc -p src/sw/tsconfig.json --noEmit` · `pnpm e2e:db` · `pnpm e2e:build` · `pnpm e2e` · `pnpm lh` · `pnpm tsx scripts/first-load.ts` · `pnpm tsx scripts/make-icons.ts`

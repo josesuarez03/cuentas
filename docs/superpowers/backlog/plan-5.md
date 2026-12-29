@@ -21,3 +21,12 @@ A decidir en el diseño:
 - El análisis de inversión y las cifras reales **no se versionan** (el repo es público).
 - Aviso claro de que no es asesoramiento financiero profesional.
 - Pendientes ya apuntados en el plan 4 («Fuera de este plan»): importar CSV del banco, rentabilidad de Trade como ingreso, presupuestos anuales, sin conexión con cola.
+
+## 3. Bloques siguientes al plan 5
+
+Cada uno con su diseño y su plan:
+
+- **Nómina y patrimonio**, incluida la doble suma si se actualiza el saldo antes de confirmar la nómina.
+- **Monedas**: dólares y bolívares.
+- **Login** con email y contraseña.
+- **Asistente**: el punto 2 de esta lista. Va el último.

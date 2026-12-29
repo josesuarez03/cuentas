@@ -30,10 +30,20 @@ export default async function globalSetup() {
 
     const ym = currentYearMonth();
     await completeOnboarding(db as unknown as Db, ana.userId, {
-      accounts: [{ name: 'BBVA principal', bank: 'BBVA', type: 'checking', balanceCents: 250000 }],
+      accounts: [
+        { name: 'BBVA principal', bank: 'BBVA', type: 'checking', balanceCents: 250000 },
+        { name: 'Tarjeta BBVA', bank: 'BBVA', type: 'credit_card', balanceCents: 0 }, // se cobra el 5
+      ],
       salary: { amountCents: 187000, accountIndex: 0, paydayDay: 27 },
-      items: [{ name: 'Alquiler', category: 'Piso', amountCents: 80000, accountIndex: 0 }],
+      items: [
+        { name: 'Alquiler', category: 'Piso', amountCents: 80000, accountIndex: 0 },
+        { name: 'Gym', category: 'Suscripciones', amountCents: 3000, accountIndex: 0 },
+      ],
     }, ym);
+    const accounts = await db.select().from(schema.bankAccounts).where(eq(schema.bankAccounts.userId, ana.userId));
+    await db.update(schema.bankAccounts)
+      .set({ paymentAccountId: accounts.find((a) => a.type === 'checking')!.id })
+      .where(eq(schema.bankAccounts.id, accounts.find((a) => a.type === 'credit_card')!.id));
     await rollMonth(db as unknown as Db, ana.userId, ym);
 
     const [nomina] = await db
