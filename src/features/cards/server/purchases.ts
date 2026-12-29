@@ -18,6 +18,23 @@ export interface PurchaseInput {
 }
 export type InstallmentScope = 'one' | 'following';
 
+/** Lo que necesita la hoja de una compra. */
+export interface PurchaseDetail {
+  id: string;
+  accountId: string;
+  categoryId: string;
+  categoryName: string;
+  name: string;
+  purchaseDate: IsoDate;
+  totalCents: number;
+  installmentsTotal: number;
+  /** Se ha cobrado al menos una parte. */
+  charged: boolean;
+  /** Tiene cuotas en meses cerrados, que se conservan al eliminarla. */
+  hasClosed: boolean;
+  installments: { id: string; number: number; amountCents: number; editable: boolean }[];
+}
+
 /** Día de cobro de cada tarjeta del usuario. Una cuenta que no está no es una tarjeta. */
 export async function cardChargeDays(db: Db, userId: string): Promise<Map<string, number>> {
   const cards = await db.select({ id: s.bankAccounts.id, chargeDay: s.bankAccounts.chargeDay }).from(s.bankAccounts)
@@ -131,9 +148,28 @@ export async function findPurchase(db: Db, userId: string, purchaseId: string) {
 type InstallmentRow = Awaited<ReturnType<typeof findPurchase>>['installments'][number];
 
 export const isCharged = (i: InstallmentRow, now: Date) => i.assumedPaid || i.chargeOn <= todayIso(now);
+const totalOf = (installments: InstallmentRow[]) => installments.reduce((acc, i) => acc + i.amountCents, 0);
 const inClosedMonth = (i: InstallmentRow) => i.monthStatus === 'closed';
 /** Ya no se puede cambiar su importe. */
 const isSettled = (i: InstallmentRow) => i.assumedPaid || inClosedMonth(i);
+
+export async function getPurchase(db: Db, userId: string, purchaseId: string, now: Date = new Date()): Promise<PurchaseDetail> {
+  const { purchase, installments } = await findPurchase(db, userId, purchaseId);
+  const [category] = await db.select({ name: s.categories.name }).from(s.categories).where(eq(s.categories.id, purchase.categoryId));
+  return {
+    id: purchase.id,
+    accountId: purchase.accountId,
+    categoryId: purchase.categoryId,
+    categoryName: category.name,
+    name: purchase.name,
+    purchaseDate: purchase.purchaseDate,
+    totalCents: totalOf(installments),
+    installmentsTotal: purchase.installmentsTotal,
+    charged: installments.some((i) => isCharged(i, now)),
+    hasClosed: installments.some(inClosedMonth),
+    installments: installments.map((i) => ({ id: i.id, number: i.number, amountCents: i.amountCents, editable: !isSettled(i) })),
+  };
+}
 
 async function deleteInstallments(db: Db, installments: InstallmentRow[]) {
   if (installments.length === 0) return;
@@ -151,7 +187,7 @@ export async function updatePurchase(
     const reschedules = input.accountId !== purchase.accountId
       || input.purchaseDate !== purchase.purchaseDate
       || input.installments !== purchase.installmentsTotal
-      || input.totalCents !== installments.reduce((acc, i) => acc + i.amountCents, 0);
+      || input.totalCents !== totalOf(installments);
 
     if (reschedules) {
       if (installments.some((i) => isCharged(i, now))) {

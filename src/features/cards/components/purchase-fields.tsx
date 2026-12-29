@@ -1,0 +1,137 @@
+'use client';
+
+import type { AnyFieldApi } from '@tanstack/react-form';
+import { useEffect, useRef } from 'react';
+import { chargeOnFor, describeCharge, MAX_INSTALLMENTS, otherMonthName, splitInstallments } from '@/features/cards/domain/schedule';
+import type { Catalog } from '@/features/catalog/server/catalog';
+import { ChoiceField } from '@/features/month/components/form-fields';
+import { todayIso, type IsoDate } from '@/lib/iso-date';
+import { formatEuros } from '@/lib/money';
+import { Input } from '@/shared/components/ui/input';
+import { Label } from '@/shared/components/ui/label';
+
+/** Cuándo y cómo se paga, tal como se escribe. */
+export interface PurchaseTerms { purchaseDate: IsoDate; split: boolean; count: string }
+
+export const todayTerms = (): PurchaseTerms => ({ purchaseDate: todayIso(), split: false, count: '' });
+
+/** Día de cobro de la tarjeta, o `null` si la cuenta no es una tarjeta. */
+export const chargeDayOf = (catalog: Catalog, accountId: string) =>
+  catalog.accounts.find((a) => a.id === accountId)?.chargeDay ?? null;
+
+/** Número de cuotas, o `null` si lo escrito no vale. */
+export function installmentsOf({ split, count }: PurchaseTerms): number | null {
+  if (!split) return 1;
+  const n = /^\d+$/.test(count.trim()) ? Number(count) : 0;
+  return n >= 2 && n <= MAX_INSTALLMENTS ? n : null;
+}
+
+function dateProblem(date: IsoDate): string | undefined {
+  if (!date) return 'Elige la fecha de la compra.';
+  return date > todayIso() ? 'La fecha no puede ser futura.' : undefined;
+}
+
+type TermsProblem = { date?: string; count?: string };
+
+export function termsProblem(terms: PurchaseTerms): TermsProblem | undefined {
+  const date = dateProblem(terms.purchaseDate);
+  const count = installmentsOf(terms) === null ? `Escribe entre 2 y ${MAX_INSTALLMENTS} cuotas.` : undefined;
+  return date || count ? { date, count } : undefined;
+}
+
+/** Los rechazos del servidor que se arreglan cambiando la fecha se enseñan junto a ella. */
+export const isDateError = (error: string | null) => error !== null && /\bfecha\b/.test(error);
+
+function describeInstallments(totalCents: number, count: number): string {
+  let amounts: number[];
+  try {
+    amounts = splitInstallments(totalCents, count);
+  } catch (error) {
+    if (error instanceof RangeError) return error.message;
+    throw error;
+  }
+  const [first, rest] = amounts;
+  if (first === rest) return `${count} cuotas de ${formatEuros(first)}`;
+  return `La primera de ${formatEuros(first)}; ${count === 2 ? 'la otra' : 'las demás'}, de ${formatEuros(rest)}`;
+}
+
+/** Fecha, forma de pago y resultado de una compra con tarjeta. El campo guarda un `PurchaseTerms`. */
+export function PurchaseFields({ field, chargeDay, totalCents, saveError, onEdited, movedFrom }: {
+  field: AnyFieldApi;
+  chargeDay: number;
+  /** `null` mientras no se entienda el importe. */
+  totalCents: number | null;
+  saveError: string | null;
+  /** Al cambiar algo, el error del servidor ya no vale. */
+  onEdited: () => void;
+  /** Mes del que saldría la partida, para avisar si pasa a otro. */
+  movedFrom?: string;
+}) {
+  const terms = field.state.value as PurchaseTerms;
+  const problem = field.state.meta.errors[0] as TermsProblem | undefined;
+  const dateError = problem?.date ?? (isDateError(saveError) ? saveError : null);
+  const count = installmentsOf(terms);
+  const dateRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    // El botón queda lejos de la fecha: sin esto, el error podría salir fuera de la pantalla.
+    if (isDateError(saveError)) dateRef.current?.focus();
+  }, [saveError]);
+
+  const change = (patch: Partial<PurchaseTerms>) => {
+    field.handleChange({ ...terms, ...patch });
+    onEdited();
+  };
+  const otherMonth = movedFrom && !dateProblem(terms.purchaseDate)
+    ? otherMonthName({ purchaseDate: terms.purchaseDate, installments: count ?? 1, chargeDay }, movedFrom)
+    : null;
+
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="purchase-date">Fecha de la compra</Label>
+        <Input
+          ref={dateRef}
+          id="purchase-date"
+          type="date"
+          className="min-h-11"
+          max={todayIso()}
+          value={terms.purchaseDate}
+          onChange={(e) => change({ purchaseDate: e.target.value })}
+          aria-invalid={Boolean(dateError)}
+          aria-describedby={dateError ? 'purchase-date-error' : undefined}
+        />
+        {dateError && <p id="purchase-date-error" role="alert" className="text-[13px] text-alerta">{dateError}</p>}
+      </div>
+
+      <ChoiceField
+        label="Forma de pago"
+        value={terms.split ? 'split' : 'full'}
+        options={[{ value: 'full', label: 'Pago completo' }, { value: 'split', label: 'Fraccionar' }]}
+        onChange={(value) => change({ split: value === 'split' })}
+      />
+
+      {terms.split && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="purchase-count">Número de cuotas</Label>
+          <Input
+            id="purchase-count"
+            className="min-h-11"
+            inputMode="numeric"
+            value={terms.count}
+            onChange={(e) => change({ count: e.target.value })}
+            aria-invalid={Boolean(problem?.count)}
+            aria-describedby={problem?.count ? 'purchase-count-error' : undefined}
+          />
+          {problem?.count && <p id="purchase-count-error" role="alert" className="text-[13px] text-alerta">{problem.count}</p>}
+        </div>
+      )}
+
+      <div aria-live="polite" className="flex flex-col gap-0.5 text-[13px] text-ink-muted tabular-nums empty:hidden">
+        {!dateProblem(terms.purchaseDate) && <p>{describeCharge(chargeOnFor(terms.purchaseDate, chargeDay))}</p>}
+        {terms.split && count !== null && totalCents !== null && totalCents > 0 && <p>{describeInstallments(totalCents, count)}</p>}
+        {otherMonth && <p className="text-aviso">{`Pasará a ${otherMonth}`}</p>}
+      </div>
+    </>
+  );
+}

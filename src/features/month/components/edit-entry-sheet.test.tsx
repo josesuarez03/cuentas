@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { convertEntryToPurchaseAction } from '@/features/cards/server/actions';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import type { EntryView } from '@/features/month/domain/month-view';
 import { entryView } from '@/test/month-view';
@@ -9,6 +12,9 @@ import { EditEntrySheet } from './edit-entry-sheet';
 
 const online = vi.hoisted(() => ({ useOnline: vi.fn(() => true) }));
 vi.mock('@/shared/hooks/use-online', () => online);
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/features/month/server/actions', () => ({}));
+vi.mock('@/features/cards/server/actions', () => ({ convertEntryToPurchaseAction: vi.fn() }));
 
 beforeAll(() => {
   window.matchMedia ??= ((query: string) => ({
@@ -28,10 +34,10 @@ const catalog: Catalog = {
     { id: 'ingresos', name: 'Ingresos', kind: 'income' },
   ],
   accounts: [
-    { id: 'bbva', name: 'BBVA', type: 'checking' },
-    { id: 'trade', name: 'Trade', type: 'savings' },
-    { id: 'visa', name: 'Visa', type: 'credit_card' },
-    { id: 'amex', name: 'Amex', type: 'credit_card' },
+    { id: 'bbva', name: 'BBVA', type: 'checking', chargeDay: null },
+    { id: 'trade', name: 'Trade', type: 'savings', chargeDay: null },
+    { id: 'visa', name: 'Visa', type: 'credit_card', chargeDay: 5 },
+    { id: 'amex', name: 'Amex', type: 'credit_card', chargeDay: 5 },
   ],
 };
 const gym = entryView({ id: 'e1', name: 'Gym', amountCents: 3000, categoryId: 'piso', categoryName: 'Piso', accountId: 'bbva' });
@@ -39,7 +45,10 @@ const loan = entryView({ ...gym, name: 'Préstamo a Juan', kind: 'loan_out', ori
 
 function show(entry: EntryView) {
   const props = { onOpenChange: vi.fn(), onSave: vi.fn(), onDelete: vi.fn() };
-  const sheet = (e: EntryView) => <EditEntrySheet open entry={e} catalog={catalog} {...props} />;
+  const qc = new QueryClient();
+  const sheet = (e: EntryView) => (
+    <QueryClientProvider client={qc}><EditEntrySheet open entry={e} catalog={catalog} ym="2027-01" {...props} /></QueryClientProvider>
+  );
   const { rerender } = render(sheet(entry));
   return { ...props, change: (e: EntryView) => rerender(sheet(e)) };
 }
@@ -138,12 +147,9 @@ describe('EditEntrySheet', () => {
     expect(await optionsOf('Categoría')).toEqual(['Ingresos']);
   });
 
-  it('un puntual no ofrece tarjetas, salvo la que ya tiene', async () => {
-    show(gym);
+  it('un ingreso puntual no ofrece tarjetas', async () => {
+    show(entryView({ ...gym, kind: 'income', categoryId: 'ingresos', categoryName: 'Ingresos' }));
     expect(await optionsOf('Cuenta')).toEqual(['BBVA', 'Trade']);
-    cleanup();
-    show(entryView({ ...gym, accountId: 'visa' }));
-    expect(await optionsOf('Cuenta')).toEqual(['BBVA', 'Trade', 'Visa']);
   });
 
   it('una recurrente ofrece todas las cuentas', async () => {
@@ -195,5 +201,61 @@ describe('EditEntrySheet', () => {
     show(gym);
     expect(button('Guardar').disabled).toBe(true);
     expect(button('Eliminar').disabled).toBe(true);
+  });
+});
+
+describe('EditEntrySheet: pasar un puntual a la tarjeta', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-10T12:00:00Z') });
+    vi.mocked(convertEntryToPurchaseAction).mockResolvedValue({ ok: true });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('pide la fecha, avisa si pasa a otro mes y lo convierte en compra', async () => {
+    const { onSave, onOpenChange } = show(gym);
+    await choose('Cuenta', 'Visa');
+    const date = screen.getByLabelText('Fecha de la compra') as HTMLInputElement;
+    expect(date.value).toBe('2027-01-10');
+    expect(screen.getByText('Pasará a Febrero')).toBeTruthy();
+    fireEvent.change(date, { target: { value: '2027-01-04' } });
+    expect(screen.queryByText(/^Pasará a/)).toBeNull();
+    fireEvent.change(date, { target: { value: '2027-01-09' } });
+    await userEvent.click(button('Guardar'));
+    expect(convertEntryToPurchaseAction).toHaveBeenCalledExactlyOnceWith('e1', {
+      accountId: 'visa', categoryId: 'piso', name: 'Gym', purchaseDate: '2027-01-09', totalCents: 3000, installments: 1,
+    });
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('Gym cuenta en Febrero.');
+  });
+
+  it('si el servidor lo rechaza, sigue abierta con lo escrito', async () => {
+    const error = 'Enero 2027 está cerrado. Cambia la fecha o reabre el mes.';
+    vi.mocked(convertEntryToPurchaseAction).mockResolvedValue({ ok: false, error });
+    const { onOpenChange } = show(gym);
+    await retype('Nombre', 'Gimnasio');
+    await choose('Cuenta', 'Visa');
+    await userEvent.click(button('Guardar'));
+    expect((await screen.findByRole('alert')).textContent).toBe(error);
+    expect(field('Nombre').value).toBe('Gimnasio');
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('un puntual que ya estaba en una tarjeta se guarda como partida mientras no cambie de cuenta', async () => {
+    const { onSave } = show(entryView({ ...gym, accountId: 'visa' }));
+    expect(screen.queryByLabelText('Fecha de la compra')).toBeNull();
+    await retype('Importe (€)', '31');
+    await userEvent.click(button('Guardar'));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: 'Gym', amountCents: 3100, categoryId: 'piso', accountId: 'visa' });
+    expect(convertEntryToPurchaseAction).not.toHaveBeenCalled();
+  });
+
+  it('una recurrente cambia a la tarjeta sin pasar a compra', async () => {
+    const { onSave } = show(entryView({ ...gym, origin: 'recurring', recurringItemId: 'r1' }));
+    await choose('Cuenta', 'Visa');
+    expect(screen.queryByLabelText('Fecha de la compra')).toBeNull();
+    await userEvent.click(button('Guardar'));
+    expect(onSave).toHaveBeenCalledOnce();
   });
 });

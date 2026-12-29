@@ -9,7 +9,7 @@ import { ensureMonth } from '@/features/month/server/months';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
 import {
-  createPurchase, deletePurchase, updateInstallmentAmount, updatePurchase, type PurchaseInput,
+  createPurchase, deletePurchase, getPurchase, updateInstallmentAmount, updatePurchase, type PurchaseInput,
 } from './purchases';
 
 const now = new Date('2027-01-10T12:00:00Z');
@@ -307,5 +307,39 @@ describe('deletePurchase', () => {
     const other = await createFixture(db, 'u2');
     const id = await create(shoes());
     await expect(deletePurchase(db, other.userId, id)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('getPurchase', () => {
+  const read = async (id: string, at = now) => {
+    const p = await getPurchase(db, f.userId, id, at);
+    return { ...p, installments: p.installments.map((i) => [i.number, i.amountCents, i.editable]) };
+  };
+
+  it('sin cobros: la compra entera, todo por pagar', async () => {
+    const id = await create(shoes({ totalCents: 10000 }));
+    expect(await read(id)).toEqual({
+      id, accountId: f.accounts.tarjeta, categoryId: f.categories.piso, categoryName: 'Piso', name: 'Zapatillas',
+      purchaseDate: '2027-01-10', totalCents: 10000, installmentsTotal: 3, charged: false, hasClosed: false,
+      installments: [[1, 3334, true], [2, 3333, true], [3, 3333, true]],
+    });
+  });
+
+  it('cobrada en un mes abierto: nada está en un mes cerrado', async () => {
+    expect(await read(await create(dinner(), jan3))).toMatchObject({ charged: true, hasClosed: false, installments: [[1, 5000, true]] });
+  });
+
+  it('con una cuota en un mes cerrado, lo dice y esa no se edita', async () => {
+    const id = await create(shoes());
+    await close('2027-02');
+    expect(await read(id, new Date('2027-03-01T12:00:00Z'))).toMatchObject({
+      charged: true, hasClosed: true, installments: [[1, 2000, false], [2, 2000, true], [3, 2000, true]],
+    });
+  });
+
+  it('la compra de otro usuario no se encuentra', async () => {
+    const id = await create(shoes());
+    await createFixture(db, 'u2');
+    await expect(getPurchase(db, 'u2', id, now)).rejects.toThrow(NotFoundError);
   });
 });

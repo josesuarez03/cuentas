@@ -88,7 +88,7 @@ describe('CategoryList: tarjeta', () => {
     const rows = await open(group);
     await userEvent.click(rows.getByRole('button', { name: 'Editar Móvil' }));
     for (const action of ['Editar', 'Eliminar']) await swipeAnd(rows, 'Móvil', action);
-    expect(on.onPurchase.mock.calls.map(([e]) => e.id)).toEqual([id, id, id]);
+    expect(on.onPurchase.mock.calls.map(([e, intent]) => [e.id, intent])).toEqual([[id, 'edit'], [id, 'edit'], [id, 'delete']]);
     expect(on.onEdit).not.toHaveBeenCalled();
     expect(on.onDelete).not.toHaveBeenCalled();
   });

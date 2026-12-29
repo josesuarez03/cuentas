@@ -1,5 +1,5 @@
 import { formatShortIso, type IsoDate } from '@/lib/iso-date';
-import { addMonths, formatMonthName, type YearMonth } from '@/lib/year-month';
+import { addMonths, diffMonths, formatMonthName, type YearMonth } from '@/lib/year-month';
 
 /** Día de cobro de una tarjeta que no lo tiene guardado. */
 export const DEFAULT_CHARGE_DAY = 5;
@@ -37,10 +37,20 @@ export function buildSchedule(p: {
   }));
 }
 
+const chargeMonthName = (chargeOn: IsoDate) => formatMonthName(chargeOn.slice(0, 7)).split(' ')[0];
+
 /** `'Se cobra el 5 feb · cuenta en Febrero'` */
 export function describeCharge(chargeOn: IsoDate): string {
-  const [month] = formatMonthName(chargeOn.slice(0, 7)).split(' ');
-  return `Se cobra el ${formatShortIso(chargeOn)} · cuenta en ${month}`;
+  return `Se cobra el ${formatShortIso(chargeOn)} · cuenta en ${chargeMonthName(chargeOn)}`;
+}
+
+/** Mes en que empieza a contar una compra (`'Febrero'`), o `null` si algo de ella cuenta en `ym`. */
+export function otherMonthName(
+  p: { purchaseDate: IsoDate; installments: number; chargeDay: number }, ym: YearMonth,
+): string | null {
+  const first = chargeOnFor(p.purchaseDate, p.chargeDay);
+  const position = diffMonths(ym, first.slice(0, 7));
+  return position >= 0 && position < p.installments ? null : chargeMonthName(first);
 }
 
 /** `'Pago completo · 30 dic'` o `'Cuota 2 de 3 · Otros'` */

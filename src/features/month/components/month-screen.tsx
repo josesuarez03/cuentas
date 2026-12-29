@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { PurchaseSheet } from '@/features/cards/components/purchase-sheet';
 import { AddEntrySheet, type AddMode } from '@/features/month/components/add-entry-sheet';
 import { DeleteEntryDialog } from '@/features/month/components/delete-entry-dialog';
 import { EditEntrySheet } from '@/features/month/components/edit-entry-sheet';
@@ -60,6 +61,7 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
   const [selected, setSelected] = useState<EntryView | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [purchase, setPurchase] = useState<{ entry: EntryView; intent: 'edit' | 'delete' } | null>(null);
   /** Filas a las que puede volver el foco, por preferencia: la tocada y las que la siguen. */
   const focusRows = useRef<string[]>([]);
   const confirm = useConfirmIncome(ym);
@@ -90,9 +92,13 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
     }
   }, [confirmEntryId, data, router]);
 
-  function select(entry: EntryView) {
+  function rememberRow(entry: EntryView) {
     const rows = swipeRowIds();
     focusRows.current = rows.slice(rows.indexOf(entry.id));
+  }
+
+  function select(entry: EntryView) {
+    rememberRow(entry);
     setSelected(entry);
   }
 
@@ -161,7 +167,10 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
                 select(entry);
                 if (!requestDelete(entry)) returnFocus();
               }}
-              onPurchase={() => undefined}
+              onPurchase={(entry, intent) => {
+                rememberRow(entry);
+                setPurchase({ entry, intent });
+              }}
               onAddPocketExpense={() => {
                 setAddMode('pocket');
                 setAddOpen(true);
@@ -208,6 +217,7 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
                 open={editOpen}
                 entry={selected}
                 catalog={data.catalog}
+                ym={ym}
                 onOpenChange={setEditOpen}
                 onSave={(patch) => update.mutate({ entry: selected, patch })}
                 onDelete={() => {
@@ -229,6 +239,18 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
                 onCloseAutoFocus={returnFocus}
               />
             </>
+          )}
+          {purchase && (
+            <PurchaseSheet
+              entry={purchase.entry}
+              intent={purchase.intent}
+              catalog={data.catalog}
+              ym={ym}
+              onDone={() => {
+                setPurchase(null);
+                returnFocus();
+              }}
+            />
           )}
           <SplitDialog
             open={splitOpen}

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deletePurchaseAction, getPurchaseAction, updatePurchaseAction } from '@/features/cards/server/actions';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { mapEntries, recomputeView, type EntryView } from '@/features/month/domain/month-view';
 import type { MonthResponse } from '@/features/month/hooks/use-month';
@@ -22,6 +23,10 @@ vi.mock('@/features/month/server/actions', () => ({
   addOneOffEntryAction: vi.fn(), confirmIncomeAction: vi.fn(), setSavingsSplitAction: vi.fn(),
   updateEntryAction: vi.fn(), deleteEntryAction: vi.fn(), restoreEntryAction: vi.fn(),
 }));
+vi.mock('@/features/cards/server/actions', () => ({
+  createPurchaseAction: vi.fn(), updatePurchaseAction: vi.fn(), updateInstallmentAmountAction: vi.fn(), deletePurchaseAction: vi.fn(),
+  getPurchaseAction: vi.fn(), convertEntryToPurchaseAction: vi.fn(), convertPurchaseToEntryAction: vi.fn(),
+}));
 vi.mock('@/features/month/server/loan-actions', () => ({ lendMoneyAction: vi.fn() }));
 vi.mock('@/features/month/server/pocket-actions', () => ({ addPocketExpenseAction: vi.fn(), spendFromFundAction: vi.fn() }));
 vi.mock('@/features/month/server/lifecycle-actions', () => ({ closeMonthAction: vi.fn(), reopenMonthAction: vi.fn() }));
@@ -30,7 +35,10 @@ const router = { replace: vi.fn(), push: vi.fn() };
 const YM = '2027-01';
 const catalog: Catalog = {
   categories: [{ id: 'piso', name: 'Piso', kind: 'expense' }, { id: 'ingresos', name: 'Ingresos', kind: 'income' }],
-  accounts: [{ id: 'bbva', name: 'BBVA', type: 'checking' }],
+  accounts: [
+    { id: 'bbva', name: 'BBVA', type: 'checking', chargeDay: null },
+    { id: 'visa', name: 'Tarjeta BBVA', type: 'credit_card', chargeDay: 5 },
+  ],
 };
 const expense = (over: Partial<EntryView> & Pick<EntryView, 'id'>) =>
   entryView({ amountCents: 3000, categoryId: 'piso', categoryName: 'Piso', accountId: 'bbva', ...over });
@@ -84,7 +92,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 async function show(group: string | null = 'Piso', props: Parameters<typeof MonthScreen>[0] = {}) {
   qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   render(<QueryClientProvider client={qc}><MonthScreen {...props} /></QueryClientProvider>);
-  if (group) await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${group}`) }));
+  // La primera carga del archivo pasa de 1 s con la máquina ocupada.
+  if (group) await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${group}`) }, { timeout: 10_000 }));
 }
 const row = (name: string) => screen.queryByRole('button', { name: `Editar ${name}` });
 const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
@@ -281,5 +290,56 @@ describe('MonthScreen: eliminar', () => {
     await deleteFromSheet('Nómina');
     await waitFor(() => expect(row('Nómina')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
+  });
+});
+
+describe('MonthScreen: compras con tarjeta', () => {
+  const shoes = (id: string, name: string) => entryView({
+    id, name, amountCents: 6000, categoryId: 'piso', categoryName: 'Piso', accountId: 'visa',
+    origin: 'purchase', purchaseId: `p-${id}`, installmentId: id,
+  });
+  beforeEach(() => {
+    // Aún no hay partida: las filas del próximo recibo llevan el id de su cuota.
+    server = { ...server, view: recomputeView({ ...server.view, nextStatements: [
+      { accountId: 'visa', name: 'Tarjeta BBVA', chargeOn: '2027-02-05', totalCents: 0, entries: [shoes('i1', 'Zapatillas'), shoes('i2', 'Cena')] },
+    ] }) };
+    vi.mocked(getPurchaseAction).mockImplementation(async (id) => ({ ok: true, purchase: {
+      id, accountId: 'visa', categoryId: 'piso', categoryName: 'Piso', name: 'Zapatillas', purchaseDate: '2026-01-10',
+      totalCents: 6000, installmentsTotal: 1, charged: false, hasClosed: false,
+      installments: [{ id: 'i1', number: 1, amountCents: 6000, editable: true }],
+    } }));
+    vi.mocked(updatePurchaseAction).mockResolvedValue({ ok: true });
+    vi.mocked(deletePurchaseAction).mockImplementation(async () => {
+      removeOnServer('i1');
+      return { ok: true, keptPaid: false };
+    });
+  });
+
+  it('se edita desde la fila, el foco vuelve a ella y se puede abrir otra vez', async () => {
+    await show('Próximo recibo');
+    await press('Editar Zapatillas');
+    const name = await screen.findByRole('textbox', { name: 'Nombre' });
+    expect(getPurchaseAction).toHaveBeenCalledExactlyOnceWith('p-i1');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Botas');
+    await press('Guardar');
+    expect(updatePurchaseAction).toHaveBeenCalledExactlyOnceWith('p-i1', expect.objectContaining({ name: 'Botas' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(row('Zapatillas')));
+    await press('Editar Zapatillas');
+    expect(await screen.findByRole('dialog', { name: 'Editar Zapatillas' })).toBeTruthy();
+  });
+
+  it('«Eliminar» del gesto pregunta directamente; al eliminar, el foco pasa a la fila siguiente', async () => {
+    await show('Próximo recibo');
+    await deleteFromSwipe('Zapatillas');
+    const dialog = within(await screen.findByRole('dialog', { name: '¿Eliminar Zapatillas?' }));
+    await dialog.findByText('Se quitará la compra entera.');
+    expect(deletePurchaseAction).not.toHaveBeenCalled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Eliminar' }));
+    await waitFor(() => expect(row('Zapatillas')).toBeNull());
+    expect(deletePurchaseAction).toHaveBeenCalledExactlyOnceWith('p-i1');
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('Zapatillas eliminada.');
+    await waitFor(() => expect(document.activeElement).toBe(row('Cena')));
   });
 });

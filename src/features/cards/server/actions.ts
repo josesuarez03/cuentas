@@ -6,10 +6,12 @@ import { requireUser } from '@/features/auth/session';
 import { cents, positiveCents } from '@/features/month/domain/amount-schema';
 import { toResult, type ActionResult } from '@/features/month/server/action-result';
 import type { EntryPatch } from '@/features/month/server/edit-entries';
+import { NotFoundError } from '@/features/month/server/entries';
 import { MAX_INSTALLMENTS } from '../domain/schedule';
 import { convertEntryToPurchase, convertPurchaseToEntry } from './convert';
 import {
-  createPurchase, deletePurchase, updateInstallmentAmount, updatePurchase, type InstallmentScope, type PurchaseInput,
+  createPurchase, deletePurchase, getPurchase, updateInstallmentAmount, updatePurchase,
+  type InstallmentScope, type PurchaseDetail, type PurchaseInput,
 } from './purchases';
 
 const INVALID_PURCHASE = 'Revisa los datos de la compra.';
@@ -29,6 +31,21 @@ const entrySchema = z.object({
   accountId: z.uuid(),
   amountCents: cents,
 });
+
+/** Lo inesperado se lanza: quien la llama lo trata como un fallo al cargar, no al guardar. */
+export async function getPurchaseAction(
+  purchaseId: string,
+): Promise<{ ok: true; purchase: PurchaseDetail } | { ok: false; error: string }> {
+  const user = await requireUser();
+  const parsed = z.uuid().safeParse(purchaseId);
+  if (!parsed.success) return { ok: false, error: 'Compra no válida.' };
+  try {
+    return { ok: true, purchase: await getPurchase(db, user.id, parsed.data) };
+  } catch (error) {
+    if (error instanceof NotFoundError) return { ok: false, error: error.message };
+    throw error;
+  }
+}
 
 export async function createPurchaseAction(input: PurchaseInput): Promise<ActionResult> {
   const user = await requireUser();

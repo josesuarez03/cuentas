@@ -1,16 +1,18 @@
 'use client';
 
 import { useForm } from '@tanstack/react-form';
+import {
+  chargeDayOf, installmentsOf, isDateError, PurchaseFields, termsProblem, todayTerms,
+} from '@/features/cards/components/purchase-fields';
+import { useConvertEntryToPurchase } from '@/features/cards/hooks/use-purchases';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import type { EntryView } from '@/features/month/domain/month-view';
 import type { EntryPatch } from '@/features/month/server/edit-entries';
 import { formatAmountInput, parseEuros } from '@/lib/money';
-import { cn } from '@/lib/utils';
+import { FormSheet } from '@/shared/components/form-sheet';
 import { Button } from '@/shared/components/ui/button';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/shared/components/ui/sheet';
-import { DESKTOP_QUERY, useMediaQuery } from '@/shared/hooks/use-media-query';
 import { useOnline } from '@/shared/hooks/use-online';
-import { SelectField, TextField } from './form-fields';
+import { amountProblem, categoryOptions, nameProblem, SelectField, SubmitButton, TextField } from './form-fields';
 
 const DESCRIPTIONS: Record<EntryView['origin'], string> = {
   one_off: 'Solo está en este mes.',
@@ -20,9 +22,6 @@ const DESCRIPTIONS: Record<EntryView['origin'], string> = {
   purchase: '',
 };
 
-/** El mismo límite que comprueba `updateEntryAction`. */
-const NAME_MAX = 80;
-
 function describe(entry: EntryView): string {
   if (!entry.locked) return DESCRIPTIONS[entry.origin];
   if (entry.loanPerson === null) return 'Este préstamo no se puede editar aquí.';
@@ -31,30 +30,26 @@ function describe(entry: EntryView): string {
     : 'Este préstamo ya está cobrado. Para cambiarlo, elimina antes la devolución.';
 }
 
-function categoryOptions(entry: EntryView, catalog: Catalog) {
-  const kind = entry.kind === 'income' ? 'income' : 'expense';
-  const options = catalog.categories.filter((c) => c.kind === kind).map((c) => ({ value: c.id, label: c.name }));
-  // El catálogo no lleva subcategorías: sin esto, la que tiene la partida se vería vacía.
-  return options.some((o) => o.value === entry.categoryId)
-    ? options
-    : [{ value: entry.categoryId, label: entry.categoryName }, ...options];
-}
-
-/** Un puntual no se pasa a una tarjeta: sería una compra, y el servidor lo rechaza. */
+/** Un ingreso puntual no va a una tarjeta; un gasto puntual sí, y pasa a ser una compra. */
 function accountOptions(entry: EntryView, catalog: Catalog) {
   return catalog.accounts
-    .filter((a) => a.type !== 'credit_card' || entry.recurringItemId !== null || a.id === entry.accountId)
+    .filter((a) => a.chargeDay === null || entry.kind === 'expense' || entry.recurringItemId !== null || a.id === entry.accountId)
     .map((a) => ({ value: a.id, label: a.name }));
 }
 
-function EditEntryForm({ entry, catalog, onSave, onClose }: {
+function EditEntryForm({ entry, catalog, ym, onSave, onClose }: {
   entry: EntryView;
   catalog: Catalog;
+  ym: string;
   onSave: (patch: EntryPatch) => void;
   onClose: () => void;
 }) {
   const online = useOnline();
   const isLoan = entry.origin === 'loan';
+  const { save, error, clearError, busy } = useConvertEntryToPurchase(ym);
+  /** Día de cobro de la tarjeta a la que pasa un gasto puntual; `null` si no pasa a compra. */
+  const newChargeDay = (accountId: string) =>
+    (entry.origin === 'one_off' && entry.kind === 'expense' && accountId !== entry.accountId ? chargeDayOf(catalog, accountId) : null);
 
   const form = useForm({
     defaultValues: {
@@ -62,14 +57,24 @@ function EditEntryForm({ entry, catalog, onSave, onClose }: {
       amount: formatAmountInput(entry.amountCents),
       categoryId: entry.categoryId,
       accountId: entry.accountId,
+      terms: todayTerms(),
     },
-    onSubmit: ({ value }) => {
+    // El importe 0 solo vale si no es una compra: al cambiar de cuenta, su error se queda viejo.
+    canSubmitWhenInvalid: true,
+    onSubmit: async ({ value }) => {
       const patch: EntryPatch = {
         name: value.name.trim(),
         amountCents: parseEuros(value.amount) ?? 0,
         categoryId: value.categoryId,
         accountId: value.accountId,
       };
+      const chargeDay = newChargeDay(value.accountId);
+      if (chargeDay !== null) {
+        const { amountCents: totalCents, ...details } = patch;
+        const input = { ...details, totalCents, purchaseDate: value.terms.purchaseDate, installments: installmentsOf(value.terms) ?? 1 };
+        await save({ entryId: entry.id, input, chargeDay }, onClose);
+        return;
+      }
       const changed = (Object.keys(patch) as (keyof EntryPatch)[]).some((key) => patch[key] !== entry[key]);
       if (changed) onSave(patch);
       onClose();
@@ -78,6 +83,7 @@ function EditEntryForm({ entry, catalog, onSave, onClose }: {
 
   return (
     <form
+      noValidate
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
@@ -85,16 +91,7 @@ function EditEntryForm({ entry, catalog, onSave, onClose }: {
       }}
     >
       {!isLoan && (
-        <form.Field
-          name="name"
-          validators={{
-            onSubmit: ({ value }) => {
-              const name = value.trim();
-              if (!name) return 'Escribe un nombre.';
-              return name.length > NAME_MAX ? 'El nombre es demasiado largo.' : undefined;
-            },
-          }}
-        >
+        <form.Field name="name" validators={{ onSubmit: ({ value }) => nameProblem(value) }}>
           {(field) => <TextField field={field} label="Nombre" />}
         </form.Field>
       )}
@@ -102,11 +99,8 @@ function EditEntryForm({ entry, catalog, onSave, onClose }: {
       <form.Field
         name="amount"
         validators={{
-          onSubmit: ({ value }) => {
-            const cents = parseEuros(value);
-            if (cents === null) return 'Escribe un importe, por ejemplo 52,00.';
-            return isLoan && cents === 0 ? 'Escribe un importe mayor que 0.' : undefined;
-          },
+          onSubmit: ({ value, fieldApi }) =>
+            amountProblem(value, { positive: isLoan || newChargeDay(fieldApi.form.getFieldValue('accountId')) !== null }),
         }}
       >
         {(field) => <TextField field={field} label="Importe (€)" inputMode="decimal" />}
@@ -115,7 +109,7 @@ function EditEntryForm({ entry, catalog, onSave, onClose }: {
       {!isLoan && (
         <>
           <form.Field name="categoryId">
-            {(field) => <SelectField field={field} label="Categoría" emptyText="" options={categoryOptions(entry, catalog)} />}
+            {(field) => <SelectField field={field} label="Categoría" emptyText="" options={categoryOptions(catalog, entry.kind === 'income' ? 'income' : 'expense', { id: entry.categoryId, name: entry.categoryName })} />}
           </form.Field>
           <form.Field name="accountId">
             {(field) => <SelectField field={field} label="Cuenta" emptyText="Aún no tienes cuentas" options={accountOptions(entry, catalog)} />}
@@ -123,47 +117,59 @@ function EditEntryForm({ entry, catalog, onSave, onClose }: {
         </>
       )}
 
-      <Button type="submit" className="min-h-12 text-base" disabled={!online}>Guardar</Button>
+      <form.Subscribe selector={(state) => state.values}>
+        {({ accountId, amount }) => {
+          const chargeDay = newChargeDay(accountId);
+          return chargeDay !== null && (
+            <form.Field name="terms" validators={{ onSubmit: ({ value }) => termsProblem(value) }}>
+              {(field) => (
+                <PurchaseFields
+                  field={field} chargeDay={chargeDay} totalCents={parseEuros(amount)}
+                  saveError={error} onEdited={clearError} movedFrom={ym}
+                />
+              )}
+            </form.Field>
+          );
+        }}
+      </form.Subscribe>
+
+      <form.Subscribe selector={(state) => [state.isSubmitting, newChargeDay(state.values.accountId) !== null] as const}>
+        {([submitting, toPurchase]) => (
+          <SubmitButton
+            label="Guardar" busyLabel="Guardando…" busy={submitting || busy} disabled={!online}
+            error={toPurchase && !isDateError(error) ? error : null}
+          />
+        )}
+      </form.Subscribe>
     </form>
   );
 }
 
-export function EditEntrySheet({ open, entry, catalog, onOpenChange, onSave, onDelete, onCloseAutoFocus }: {
+export function EditEntrySheet({ open, entry, catalog, ym, onOpenChange, onSave, onDelete, onCloseAutoFocus }: {
   open: boolean;
   entry: EntryView;
   catalog: Catalog;
+  ym: string;
   onOpenChange: (open: boolean) => void;
   onSave: (patch: EntryPatch) => void;
   onDelete: () => void;
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const online = useOnline();
-  const desktop = useMediaQuery(DESKTOP_QUERY);
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side={desktop ? 'right' : 'bottom'}
-        className={cn('overflow-y-auto shadow-sheet outline-none', !desktop && 'max-h-[90dvh] rounded-t-[14px]')}
-        onOpenAutoFocus={(event) => {
-          // A la hoja y no al primer campo, que en el móvil sacaría el teclado encima del formulario.
-          event.preventDefault();
-          (event.currentTarget as HTMLElement).focus();
-        }}
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
-        <SheetHeader>
-          <SheetTitle className="pr-10">{entry.locked ? entry.name : `Editar ${entry.name}`}</SheetTitle>
-          <SheetDescription>{describe(entry)}</SheetDescription>
-        </SheetHeader>
-        <div className="flex flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-          {!entry.locked && <EditEntryForm key={entry.id} entry={entry} catalog={catalog} onSave={onSave} onClose={() => onOpenChange(false)} />}
-          {entry.deletable && (
-            <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
-              Eliminar
-            </Button>
-          )}
-        </div>
-      </SheetContent>
-    </Sheet>
+    <FormSheet
+      open={open}
+      title={entry.locked ? entry.name : `Editar ${entry.name}`}
+      description={describe(entry)}
+      onOpenChange={onOpenChange}
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
+      {!entry.locked && <EditEntryForm key={entry.id} entry={entry} catalog={catalog} ym={ym} onSave={onSave} onClose={() => onOpenChange(false)} />}
+      {entry.deletable && (
+        <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
+          Eliminar
+        </Button>
+      )}
+    </FormSheet>
   );
 }

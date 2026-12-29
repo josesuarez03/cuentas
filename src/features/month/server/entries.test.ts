@@ -175,4 +175,13 @@ describe('getCatalog', () => {
     expect(c.categories.map((x) => x.name)).toEqual(['Ingresos', 'Piso', 'Suscripciones', 'Tarjeta']);
     expect(c.accounts.map((x) => x.name)).toEqual(['BBVA ahorro', 'BBVA principal', 'Tarjeta BBVA', 'Trade']);
   });
+
+  it('solo las tarjetas llevan día de cobro; sin guardar, el 5', async () => {
+    await db.insert(s.bankAccounts).values({ userId: f.userId, name: 'Visa', bank: 'Otro', type: 'credit_card' });
+    await db.update(s.bankAccounts).set({ chargeDay: 12 }).where(eq(s.bankAccounts.id, f.accounts.tarjeta));
+    const { accounts } = await getCatalog(db, f.userId);
+    expect(Object.fromEntries(accounts.map((a) => [a.name, a.chargeDay]))).toEqual({
+      'BBVA ahorro': null, 'BBVA principal': null, 'Tarjeta BBVA': 12, Trade: null, Visa: 5,
+    });
+  });
 });

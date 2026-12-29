@@ -81,7 +81,7 @@ export function CategoryList({ view, onEdit, onDelete, onPurchase, onAddPocketEx
   onEdit: (entry: EntryView) => void;
   onDelete: (entry: EntryView) => void;
   /** Las compras se editan y eliminan enteras, no por su partida. */
-  onPurchase: (entry: EntryView) => void;
+  onPurchase: (entry: EntryView, intent: 'edit' | 'delete') => void;
   onAddPocketExpense?: () => void;
   onSpendFund?: (fundId: string) => void;
 }) {
@@ -90,8 +90,8 @@ export function CategoryList({ view, onEdit, onDelete, onPurchase, onAddPocketEx
   const pocketsLeft = view.pockets.reduce((acc, p) => acc + p.limitCents - p.spentCents, 0);
 
   const entryRow = (e: EntryView, amount = formatEuros(signOf(e.kind) * e.amountCents, { sign: true })) => {
-    const edit = () => (e.purchaseId ? onPurchase(e) : onEdit(e));
-    const remove = () => (e.purchaseId ? onPurchase(e) : onDelete(e));
+    const edit = () => (e.purchaseId ? onPurchase(e, 'edit') : onEdit(e));
+    const remove = () => (e.purchaseId ? onPurchase(e, 'delete') : onDelete(e));
     return (
       <div key={e.id} className="border-t border-line">
         <SwipeRow

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSchedule, chargeOnFor, describeCharge, splitInstallments, subscriptionPaysOn } from './schedule';
+import { buildSchedule, chargeOnFor, describeCharge, splitInstallments, subscriptionPaysOn, otherMonthName } from './schedule';
 
 describe('chargeOnFor', () => {
   it('antes del día de cobro entra en ese cobro; desde el propio día, en el siguiente', () => {
@@ -49,5 +49,19 @@ describe('subscriptionPaysOn', () => {
   });
   it('en un mes preparado espera al cobro de ese mes', () => {
     expect(subscriptionPaysOn('2027-02', 5, '2027-01-03')).toBe('2027-02-05');
+  });
+});
+
+describe('otherMonthName', () => {
+  const at = (purchaseDate: string, installments: number, ym: string) => otherMonthName({ purchaseDate, installments, chargeDay: 5 }, ym);
+  it('nombra el mes en que empieza a contar si no es el que se mira', () => {
+    expect(at('2027-01-10', 1, '2027-01')).toBe('Febrero');
+    expect(at('2027-01-10', 3, '2027-01')).toBe('Febrero');
+    expect(at('2026-12-10', 1, '2027-02')).toBe('Enero');
+  });
+  it('si el pago o alguna cuota cuenta en ese mes, no dice nada', () => {
+    expect(at('2026-12-30', 1, '2027-01')).toBeNull();
+    expect(at('2026-10-10', 3, '2027-01')).toBeNull();
+    expect(at('2026-10-10', 2, '2027-01')).toBe('Noviembre');
   });
 });

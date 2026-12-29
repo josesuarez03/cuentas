@@ -9,6 +9,7 @@ import { addPocketExpenseAction } from '@/features/month/server/pocket-actions';
 import { AddEntrySheet } from './add-entry-sheet';
 
 vi.mock('@/features/month/server/actions', () => ({ addOneOffEntryAction: vi.fn() }));
+vi.mock('@/features/cards/server/actions', () => ({ createPurchaseAction: vi.fn() }));
 vi.mock('@/features/month/server/loan-actions', () => ({ lendMoneyAction: vi.fn() }));
 vi.mock('@/features/month/server/pocket-actions', () => ({ addPocketExpenseAction: vi.fn(), spendFromFundAction: vi.fn() }));
 
@@ -47,7 +48,7 @@ describe('AddEntrySheet con catálogo', () => {
   it('con una categoría de gasto y una cuenta no muestra el aviso', () => {
     renderSheet({
       categories: [{ id: 'c1', name: 'Hogar', kind: 'expense' }],
-      accounts: [{ id: 'a1', name: 'Cuenta corriente', type: 'checking' }],
+      accounts: [{ id: 'a1', name: 'Cuenta corriente', type: 'checking', chargeDay: null }],
     });
     expect(screen.queryByText(/Aún no tienes/)).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
@@ -57,7 +58,7 @@ describe('AddEntrySheet con catálogo', () => {
 
 const fullCatalog: Catalog = {
   categories: [{ id: 'c1', name: 'Hogar', kind: 'expense' }],
-  accounts: [{ id: 'a1', name: 'Cuenta corriente', type: 'checking' }],
+  accounts: [{ id: 'a1', name: 'Cuenta corriente', type: 'checking', chargeDay: null }],
 };
 const pockets = [
   { id: 'b1', name: 'Ocio', limitCents: 15000, spentCents: 0 },
