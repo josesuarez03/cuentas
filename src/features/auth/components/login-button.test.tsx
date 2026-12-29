@@ -25,11 +25,33 @@ function showAgain() {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
-it('al volver a la PWA con sesión (cerrada la ventana de Google), entra', async () => {
+it('al volver a la PWA con sesión (cerrada la ventana de Google), entra en el destino pendiente', async () => {
   auth.getSession.mockResolvedValue(SIGNED_IN);
-  render(<LoginButton callbackURL="/inicio" />);
+  render(<LoginButton callbackURL="/mes/2026-10?confirmar=e1" />);
   act(() => showAgain());
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/mes/2026-10?confirmar=e1'));
+});
+
+it('antes de ir a Google borra las copias sin conexión de quien usó antes el dispositivo', async () => {
+  let deleted!: (v: boolean) => void;
+  const remove = vi.fn(() => new Promise<boolean>((r) => { deleted = r; }));
+  vi.stubGlobal('caches', { keys: async () => ['kuadrix-pages-v1', 'kuadrix-static-v1'], delete: remove });
+  auth.signIn.social.mockReturnValue(new Promise(() => {}));
+  render(<LoginButton callbackURL="/inicio" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Entrar con Google' }));
+  await waitFor(() => expect(remove.mock.calls).toEqual([['kuadrix-pages-v1']]));
+  expect(auth.signIn.social).not.toHaveBeenCalled();
+  await act(async () => { deleted(true); });
+  expect(auth.signIn.social).toHaveBeenCalledTimes(1);
+});
+
+it('si no se pueden borrar las copias, va a Google igual', async () => {
+  vi.stubGlobal('caches', { keys: vi.fn().mockRejectedValue(new Error('bloqueado')) });
+  auth.signIn.social.mockResolvedValue({ error: null });
+  render(<LoginButton callbackURL="/inicio" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Entrar con Google' }));
+  await waitFor(() => expect(auth.signIn.social).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('también comprueba en pageshow restaurado y en focus', async () => {

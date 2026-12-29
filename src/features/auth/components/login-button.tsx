@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { useOnline } from '@/shared/hooks/use-online';
 import { authClient } from '@/features/auth/auth-client';
+import { clearDeviceData } from '@/features/auth/client/device-data';
 import { NETWORK_ERROR } from '@/features/auth/client/use-auth-request';
 import { FormError } from './field';
 
@@ -33,7 +34,7 @@ export function LoginButton({ callbackURL }: { callbackURL: string }) {
       try {
         const { data } = await authClient.getSession();
         if (data?.session) {
-          window.location.replace('/');
+          window.location.replace(callbackURL);
           return;
         }
       } catch {
@@ -54,11 +55,12 @@ export function LoginButton({ callbackURL }: { callbackURL: string }) {
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('focus', onFocus);
     };
-  }, []);
+  }, [callbackURL]);
 
   async function open() {
     setLoading(true);
     setFailed(false);
+    await clearDeviceData();
     try {
       const { error } = await authClient.signIn.social({ provider: 'google', callbackURL, errorCallbackURL: '/login?error=acceso' });
       if (!error) return;

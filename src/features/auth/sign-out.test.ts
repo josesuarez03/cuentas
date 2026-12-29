@@ -27,10 +27,13 @@ it('cierra sesión, borra las cachés de datos (no la estática ni la precache),
   fakeCaches(['kuadrix-api-v1', 'kuadrix-pages-v1', 'kuadrix-static-v1', 'serwist-precache-v2-http://x/']);
   const qc = new QueryClient();
   qc.setQueryData(['settings'], { a: 1 });
+  localStorage.setItem('kuadrix:session-refreshed-at', String(Date.now()));
 
   const result = await signOutAndClear(qc);
 
   expect(result).toEqual({ ok: true });
+  // Así el dispositivo de quien entre después queda recordado enseguida.
+  expect(localStorage.getItem('kuadrix:session-refreshed-at')).toBeNull();
   expect(deleted.sort()).toEqual(['kuadrix-api-v1', 'kuadrix-pages-v1']);
   expect(qc.getQueryData(['settings'])).toBeUndefined();
   expect(replace).toHaveBeenCalledWith('/login');

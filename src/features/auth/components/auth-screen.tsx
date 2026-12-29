@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { clearDeviceData } from '@/features/auth/client/device-data';
 import { clearPendingCode, type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
 import { currentPlatform, isInstalledIos } from '@/features/auth/client/platform';
 import { Button } from '@/shared/components/ui/button';
@@ -56,8 +57,10 @@ export function AuthScreen({ next, googleError = false }: { next: string; google
     title.current?.focus();
   }, [step.screen]);
 
-  // Carga completa: no queda nada pintado sin sesión.
-  const enter = () => window.location.replace(next);
+  async function enter() {
+    await clearDeviceData();
+    window.location.replace(next); // carga completa: no queda nada pintado sin sesión
+  }
   const signup = (email?: string) => setStep({ screen: 'signup', email });
 
   return (

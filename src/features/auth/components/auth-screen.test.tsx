@@ -71,6 +71,33 @@ describe('Entrar', () => {
     expect(button('Entrando…').disabled).toBe(true);
   });
 
+  it('antes de entrar borra las copias sin conexión de quien usó antes el dispositivo', async () => {
+    let deleted!: (v: boolean) => void;
+    const remove = vi.fn(() => new Promise<boolean>((r) => { deleted = r; }));
+    vi.stubGlobal('caches', { keys: async () => ['kuadrix-api-v1', 'kuadrix-static-v1'], delete: remove });
+    actions.loginAction.mockResolvedValue({ ok: true });
+    show();
+    await userEvent.type(input('Email'), EMAIL);
+    await userEvent.type(input('Contraseña'), 'una-clave-larga');
+    await press('Entrar');
+    await waitFor(() => expect(remove.mock.calls).toEqual([['kuadrix-api-v1']]));
+    expect(replace).not.toHaveBeenCalled();
+    deleted(true);
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  });
+
+  it('si no se pueden borrar las copias, entra igual', async () => {
+    const keys = vi.fn().mockRejectedValue(new Error('bloqueado'));
+    vi.stubGlobal('caches', { keys });
+    actions.loginAction.mockResolvedValue({ ok: true });
+    show();
+    await userEvent.type(input('Email'), EMAIL);
+    await userEvent.type(input('Contraseña'), 'una-clave-larga');
+    await press('Entrar');
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(keys).toHaveBeenCalledTimes(1);
+  });
+
   it('el error se anuncia y conserva lo escrito', async () => {
     actions.loginAction.mockResolvedValue({ ok: false, error: 'El email o la contraseña no son correctos.' });
     show();
@@ -129,6 +156,8 @@ describe('Crear cuenta', () => {
     const expiresAt = inMinutes(10);
     actions.requestCodeAction.mockResolvedValue({ ok: true, expiresAt });
     actions.completeCodeAction.mockResolvedValue({ ok: true });
+    const remove = vi.fn(async () => true);
+    vi.stubGlobal('caches', { keys: async () => ['kuadrix-pages-v1'], delete: remove });
     await open();
     await userEvent.type(input('Nombre'), ' Ana ');
     await userEvent.type(input('Apellido'), 'Pérez');
@@ -145,6 +174,7 @@ describe('Crear cuenta', () => {
     await press('Confirmar');
     expect(actions.completeCodeAction).toHaveBeenCalledWith(expect.objectContaining({ name: 'Ana Pérez', email: EMAIL }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/mes/2026-10?confirmar=e1'));
+    expect(remove).toHaveBeenCalledWith('kuadrix-pages-v1');
   });
 
   it.each(['Nombre', 'Apellido', 'Email'])('exige %s', async (missing) => {
