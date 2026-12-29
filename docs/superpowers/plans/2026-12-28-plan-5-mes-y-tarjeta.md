@@ -466,16 +466,16 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 
 **Interfaces — Produces:** `movePayroll(db: Db, userId: string, opts: { apply: boolean; current: YearMonth }): Promise<{ item: string; moves: { from: YearMonth; to: YearMonth; amountCents: number }[]; problem: string | null }[]>`
 
-- [ ] **Step 1: Pruebas que fallan** (nómina de día 28 en `2026-11` y `2026-12`, ambas confirmadas; `current = '2027-01'`)
+- [x] **Step 1: Pruebas que fallan** (nómina de día 28 en `2026-11` y `2026-12`, ambas confirmadas; `current = '2027-01'`)
   - `apply: false` devuelve 12→01 y 11→12 y no cambia nada.
   - `apply: true`: la de diciembre queda en enero, `confirmed` y con su `confirmedAt`; la de noviembre, en diciembre; noviembre queda sin nómina. Funciona aunque diciembre esté cerrado y tanto si enero no existe como si ya tiene la nómina pendiente (la sustituye).
   - Enero ya confirmada → `problem: 'Enero 2027 ya tiene esta nómina confirmada.'` y nada cambia.
   - Falta un mes intermedio → `problem` y nada cambia.
   - Segunda ejecución con `apply` → `[]` (usa `userSettings.payrollMovedAt`). Es todo o nada por usuario: con algún `problem` no se mueve ni se marca nada.
   - Ingreso anual de día 28 con `anchorMonth: 12` → `1`; bimestral con `startMonth: '2026-12'` → `'2027-01'`. Mensuales y días ≤ 27: plantilla sin cambios.
-- [ ] **Step 2:** `pnpm test scripts` → FAIL.
-- [ ] **Step 3:** Implementa en una transacción por usuario, del mes más reciente al más antiguo. El CLI recorre los usuarios, solo muestra los cambios por defecto y aplica con `--apply`; imprime meses e importes, nunca emails.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: script para pasar las nóminas al mes que abren`.
+- [x] **Step 2:** `pnpm test scripts` → FAIL.
+- [x] **Step 3:** Implementa en una transacción por usuario, del mes más reciente al más antiguo. El CLI recorre los usuarios, solo muestra los cambios por defecto y aplica con `--apply`; imprime meses e importes, nunca emails.
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: script para pasar las nóminas al mes que abren`.
 
 ---
 
@@ -497,6 +497,6 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 - [ ] **Step 5:** Commit `test: E2E de gestos y tarjeta; docs al día`.
 - [ ] **Step 6: Pasos que hace Jose** (pídeselos y espera; no fusiones sin su visto bueno):
   1. Crear en Neon una rama de copia de la base de producción.
-  2. Aplicar la migración a producción (`pnpm db:migrate`) y fusionar a `main`.
-  3. Nada más desplegar, `pnpm move-payroll`, revisar la lista y después `pnpm move-payroll --apply`.
+  2. Dar el visto bueno para fusionar a `main`: el push aplica la migración a producción (`.github/workflows/migrate.yml`) y Vercel despliega. No hace falta `pnpm db:migrate` a mano.
+  3. Nada más desplegar, `pnpm move-payroll`, revisar la lista y después `pnpm move-payroll --apply`. Solo vale hasta el 27/01/2027 y antes de confirmar la nómina de enero.
   4. En el móvil: enero abierto con la nómina correcta, deslizar una fila, apuntar una compra y ver el teclado numérico en el saldo.
