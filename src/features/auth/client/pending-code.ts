@@ -1,7 +1,7 @@
 import { CODE_TTL_MS, RESEND_MS } from '@/features/auth/domain/code-rules';
 import type { AuthFailure } from '@/features/auth/domain/credential-rules';
 
-const KEY = 'kuadrix.codigo';
+export const PENDING_CODE_KEY = 'kuadrix.codigo';
 
 /** Código pedido y sin confirmar. Se guarda porque el iPhone puede recargar la app al volver del correo. */
 export type PendingCode = { mode: 'signup' | 'reset'; email: string; name?: string; expiresAt: string };
@@ -9,11 +9,11 @@ export type PendingCode = { mode: 'signup' | 'reset'; email: string; name?: stri
 // El almacenamiento puede estar bloqueado: el paso sigue en pantalla, pero no aguanta una recarga.
 export function savePendingCode({ mode, email, name, expiresAt }: PendingCode): void {
   // Campo a campo: la contraseña y el código no se guardan nunca.
-  try { localStorage.setItem(KEY, JSON.stringify({ mode, email, name, expiresAt })); } catch {}
+  try { localStorage.setItem(PENDING_CODE_KEY, JSON.stringify({ mode, email, name, expiresAt })); } catch {}
 }
 
 export function clearPendingCode(): void {
-  try { localStorage.removeItem(KEY); } catch {}
+  try { localStorage.removeItem(PENDING_CODE_KEY); } catch {}
 }
 
 function parse(stored: string | null): PendingCode | null {
@@ -26,7 +26,7 @@ function parse(stored: string | null): PendingCode | null {
 
 export function readPendingCode(now = new Date()): PendingCode | null {
   let pending: PendingCode | null = null;
-  try { pending = parse(localStorage.getItem(KEY)); } catch {}
+  try { pending = parse(localStorage.getItem(PENDING_CODE_KEY)); } catch {}
   if (pending && Date.parse(pending.expiresAt) > now.getTime()) return pending;
   clearPendingCode();
   return null;

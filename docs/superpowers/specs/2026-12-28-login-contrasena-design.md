@@ -42,10 +42,11 @@ He olvidado mi contraseña  [Continuar]                Contraseña nueva   [Ver]
 ── o ──                    Ya tengo cuenta            [Confirmar]
 [Entrar con Google]                                   Reenviar código (en 60 s)
 Crear cuenta                                          Cambiar email
+Volver
 ```
 
-- **Entrar** es la primera pantalla. La contraseña es la vía principal y Google queda debajo. (P)
-- **App instalada en iPhone o iPad:** no se muestra el botón de Google. En Safari, Android y ordenador, sí. (P)
+- **La portada** es la primera pantalla: nombre, lema, la cuenta («Ingresos − Gastos…») y un botón «Iniciar sesión», que abre **Entrar** en la misma página; «Volver» regresa. Con un error de Google, un código pendiente o un aviso guardado se va directo a su paso. En Entrar, la contraseña es la vía principal y Google queda debajo. (D, cambiado por Jose el 2026-12-29; antes la primera pantalla era Entrar)
+- **«Entrar con Google» se ofrece en todas partes**, también en la app instalada en iPhone o iPad. (D, cambiado por Jose el 2026-12-29; antes ahí no se mostraba)
 - **He olvidado mi contraseña:** email → la misma pantalla de código y contraseña nueva → dentro. Si el email está en la lista pero aún no tiene cuenta: «Todavía no hay ninguna cuenta con este email.» y un botón «Crear cuenta» que conserva el email. No descubre nada que la lista no descubra ya. (P)
 - Tras entrar se respeta el destino pendiente (`next`), por ejemplo el enlace de confirmar la nómina.
 - Los campos permiten que el iPhone guarde y rellene la contraseña, y que proponga el código recibido. El código abre el teclado numérico y se puede pegar.

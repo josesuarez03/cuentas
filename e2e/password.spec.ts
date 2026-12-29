@@ -5,6 +5,9 @@ import { SESSION_COOKIE } from './support/session';
 
 const DAY_S = 86_400;
 
+/** De la portada a Entrar. */
+const openForm = (page: Page) => page.getByRole('button', { name: 'Iniciar sesión' }).click();
+
 async function login(page: Page, email: string, password: string) {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Contraseña', { exact: true }).fill(password);
@@ -13,6 +16,7 @@ async function login(page: Page, email: string, password: string) {
 
 async function requestSignupCode(page: Page, email: string): Promise<string> {
   await page.goto('/login');
+  await openForm(page);
   await page.getByRole('button', { name: 'Crear cuenta' }).click();
   await page.getByLabel('Nombre').fill('Bea');
   await page.getByLabel('Apellido').fill('Prueba');
@@ -55,6 +59,7 @@ test.describe('Bea, sin cuenta al empezar', () => {
 
     await signOut(page);
     await page.goto('/login?next=%2Fajustes');
+    await openForm(page);
     await login(page, BEA, FIRST);
     await expect(page).toHaveURL('/ajustes');
     await expect(page.getByText(BEA)).toBeVisible();
@@ -63,6 +68,7 @@ test.describe('Bea, sin cuenta al empezar', () => {
 
   test('olvida la contraseña, pone otra y la vieja ya no vale', async ({ page }) => {
     await page.goto('/login');
+    await openForm(page);
     await page.getByRole('button', { name: 'He olvidado mi contraseña' }).click();
     await page.getByLabel('Email').fill(BEA);
     const code = await codeSentTo(BEA, () => page.getByRole('button', { name: 'Continuar' }).click());
@@ -70,6 +76,7 @@ test.describe('Bea, sin cuenta al empezar', () => {
     await expect(page).toHaveURL('/primer-uso');
 
     await signOut(page);
+    await openForm(page);
     await login(page, BEA, FIRST);
     await expect(page.getByText('El email o la contraseña no son correctos.')).toBeVisible();
     await login(page, BEA, SECOND);
@@ -117,6 +124,7 @@ test.describe('Carla, con sesión y sin contraseña', () => {
     const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     const otherPage = await other.newPage();
     await otherPage.goto('/login');
+    await openForm(otherPage);
     await login(otherPage, email, password);
     await expect(otherPage).toHaveURL('/inicio');
     await expectHerEntries(otherPage);

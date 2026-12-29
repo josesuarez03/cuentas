@@ -6,6 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readLoginNotice, saveLoginNotice } from '@/features/auth/client/login-notice';
 import { type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
+import { SAVED_STEP_SCRIPT } from '@/features/auth/client/saved-step';
 import { AuthScreen } from './auth-screen';
 
 const actions = vi.hoisted(() => ({ loginAction: vi.fn(), requestCodeAction: vi.fn(), completeCodeAction: vi.fn() }));
@@ -16,14 +17,12 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebK
 const EMAIL = 'ana@e2e.kuadrix.test';
 const replace = vi.fn();
 const define = (key: string, value: unknown) => Object.defineProperty(navigator, key, { configurable: true, get: () => value });
-const setStandalone = (matches: boolean) => vi.stubGlobal('matchMedia', () => ({ matches }));
 const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
 
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   define('onLine', true);
-  setStandalone(false);
   vi.stubGlobal('location', { ...window.location, replace });
 });
 afterEach(() => {
@@ -34,38 +33,67 @@ afterEach(() => {
 });
 
 const show = (props: { googleError?: boolean } = {}) => render(<AuthScreen next="/mes/2026-10?confirmar=e1" {...props} />);
+/** Desde la portada, como quien llega sin nada pendiente. */
+function openForm() {
+  show();
+  fireEvent.click(button('Iniciar sesión'));
+}
 const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
 const press = (name: string | RegExp) => userEvent.click(button(name));
 const heading = (name: string) => screen.findByRole('heading', { name });
 
+describe('portada', () => {
+  it('solo tiene «Iniciar sesión», que abre Entrar con el foco en su título; «Volver» regresa', async () => {
+    show();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Iniciar sesión']);
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    await press('Iniciar sesión');
+    expect(document.activeElement).toBe(await heading('Entrar'));
+    await press('Volver');
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(document.activeElement).toBe(button('Iniciar sesión'));
+  });
+
+  it('sin conexión también abre Entrar', async () => {
+    define('onLine', false);
+    show();
+    await press('Iniciar sesión');
+    expect(await heading('Entrar')).toBeTruthy();
+  });
+
+  it('el servidor la pinta, y con error de Google pinta Entrar', () => {
+    const html = document.createElement('div');
+    html.innerHTML = renderToString(<AuthScreen next="/inicio" />);
+    expect(html.textContent).toBe('Iniciar sesión');
+    html.innerHTML = renderToString(<AuthScreen next="/inicio" googleError />);
+    expect(html.querySelector('h2')?.textContent).toBe('Entrar');
+    expect(html.querySelector('form')?.method).toBe('post'); // el formulario nunca iría en la URL
+  });
+});
+
 describe('Entrar', () => {
   it('tiene email, contraseña, Google, crear cuenta y contraseña olvidada', () => {
-    show();
+    openForm();
     expect(screen.getByRole('heading', { name: 'Entrar' })).toBeTruthy();
     expect(input('Email').autocomplete).toBe('username');
     expect(input('Contraseña').autocomplete).toBe('current-password');
     expect(input('Contraseña').form).toBe(input('Email').form);
-    for (const name of ['Entrar', 'He olvidado mi contraseña', 'Entrar con Google', 'Crear cuenta']) expect(button(name)).toBeTruthy();
-    expect(document.activeElement).toBe(document.body);
+    for (const name of ['Entrar', 'He olvidado mi contraseña', 'Entrar con Google', 'Crear cuenta', 'Volver']) expect(button(name)).toBeTruthy();
   });
 
-  it('la app instalada en iPhone no ofrece Google; Safari, sí', () => {
+  it('la app instalada en iPhone también ofrece Google, y su error lo dice', () => {
     define('userAgent', IPHONE);
-    show();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    show({ googleError: true });
     expect(button('Entrar con Google')).toBeTruthy();
-    expect(screen.getByText('o')).toBeTruthy();
-    cleanup();
-    setStandalone(true);
-    show();
-    expect(screen.queryByRole('button', { name: 'Entrar con Google' })).toBeNull();
-    expect(screen.queryByText('o')).toBeNull();
-    expect(button('Crear cuenta')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('Este email no tiene acceso. Entra con la cuenta de Google autorizada.');
   });
 
   it('entra y va al destino pendiente, sin dejar repetir', async () => {
     actions.loginAction.mockResolvedValue({ ok: true });
-    show();
+    openForm();
     await userEvent.type(input('Email'), EMAIL);
     await userEvent.type(input('Contraseña'), 'una-clave-larga');
     await press('Entrar');
@@ -79,7 +107,7 @@ describe('Entrar', () => {
     const remove = vi.fn(() => new Promise<boolean>((r) => { deleted = r; }));
     vi.stubGlobal('caches', { keys: async () => ['kuadrix-api-v1', 'kuadrix-static-v1'], delete: remove });
     actions.loginAction.mockResolvedValue({ ok: true });
-    show();
+    openForm();
     await userEvent.type(input('Email'), EMAIL);
     await userEvent.type(input('Contraseña'), 'una-clave-larga');
     await press('Entrar');
@@ -93,7 +121,7 @@ describe('Entrar', () => {
     const keys = vi.fn().mockRejectedValue(new Error('bloqueado'));
     vi.stubGlobal('caches', { keys });
     actions.loginAction.mockResolvedValue({ ok: true });
-    show();
+    openForm();
     await userEvent.type(input('Email'), EMAIL);
     await userEvent.type(input('Contraseña'), 'una-clave-larga');
     await press('Entrar');
@@ -103,7 +131,7 @@ describe('Entrar', () => {
 
   it('el error se anuncia y conserva lo escrito', async () => {
     actions.loginAction.mockResolvedValue({ ok: false, error: 'El email o la contraseña no son correctos.' });
-    show();
+    openForm();
     await userEvent.type(input('Email'), EMAIL);
     await userEvent.type(input('Contraseña'), 'otra-clave');
     await press('Entrar');
@@ -115,7 +143,7 @@ describe('Entrar', () => {
 
   it('si se corta la red avisa y se puede repetir', async () => {
     actions.loginAction.mockRejectedValue(new TypeError('Load failed'));
-    show();
+    openForm();
     await userEvent.type(input('Email'), EMAIL);
     await userEvent.type(input('Contraseña'), 'una-clave-larga');
     await press('Entrar');
@@ -125,7 +153,7 @@ describe('Entrar', () => {
   });
 
   it('«Ver» enseña la contraseña y cambia a «Ocultar»', async () => {
-    show();
+    openForm();
     expect(input('Contraseña').type).toBe('password');
     await press(/^Ver/);
     expect(input('Contraseña').type).toBe('text');
@@ -135,7 +163,7 @@ describe('Entrar', () => {
 
   it('sin conexión, desactivados', () => {
     define('onLine', false);
-    show();
+    openForm();
     expect(button('Entrar').disabled).toBe(true);
     expect(button('Entrar con Google').disabled).toBe(true);
   });
@@ -170,18 +198,11 @@ describe('aviso de Google', () => {
     expect(await heading('Entrar')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
-
-  it('en la app instalada en iPhone no manda a Google', () => {
-    define('userAgent', IPHONE);
-    setStandalone(true);
-    show({ googleError: true });
-    expect(screen.getByRole('alert').textContent).toBe('Este email no tiene acceso.');
-  });
 });
 
 describe('Crear cuenta', () => {
   async function open() {
-    show();
+    openForm();
     await press('Crear cuenta');
     expect(document.activeElement).toBe(await heading('Crear cuenta'));
   }
@@ -269,7 +290,7 @@ describe('Crear cuenta', () => {
     'en «%s», mientras se envía no deja irse con «%s»', async (screenName, back) => {
       let answer!: (v: unknown) => void;
       actions.requestCodeAction.mockReturnValue(new Promise((r) => { answer = r; }));
-      show();
+      openForm();
       await press(screenName);
       fireEvent.change(input('Email'), { target: { value: EMAIL } });
       if (screenName === 'Crear cuenta') {
@@ -295,7 +316,7 @@ describe('Crear cuenta', () => {
 describe('He olvidado mi contraseña', () => {
   it('conserva el email y, si no hay cuenta, ofrece crearla con él', async () => {
     actions.requestCodeAction.mockResolvedValue({ ok: false, error: 'Todavía no hay ninguna cuenta con este email.', reason: 'no_account' });
-    show();
+    openForm();
     await userEvent.type(input('Email'), EMAIL);
     await press('He olvidado mi contraseña');
     expect(input('Email').value).toBe(EMAIL);
@@ -350,11 +371,11 @@ describe('contraseña guardada, pero sin haber entrado', () => {
     expect(readLoginNotice()).toBeNull();
   });
 
-  it('un aviso ilegible no rompe Entrar', () => {
+  it('un aviso ilegible abre la portada', () => {
     for (const stored of ['{', 'null', '{"email":1}']) {
       sessionStorage.setItem('kuadrix.aviso-entrar', stored);
       show();
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(button('Iniciar sesión')).toBeTruthy();
       cleanup();
     }
   });
@@ -378,24 +399,45 @@ describe('código pendiente', () => {
     expect(readPendingCode()).toBeNull();
   });
 
-  it('caducado, abre Entrar', () => {
+  it('caducado, abre la portada', () => {
     savePendingCode(pending({ expiresAt: inMinutes(-1) }));
     show();
-    expect(screen.getByRole('heading', { name: 'Entrar' })).toBeTruthy();
+    expect(button('Iniciar sesión')).toBeTruthy();
+  });
+});
+
+// El servidor pinta la portada: sin la marca se vería un momento antes del paso guardado.
+describe('antes de cargar la app', () => {
+  const marked = () => 'pasoGuardado' in document.documentElement.dataset;
+  const arrive = () => { (0, eval)(SAVED_STEP_SCRIPT); };
+
+  it('sin nada guardado, la portada se ve desde el principio', () => {
+    arrive();
+    expect(marked()).toBe(false);
   });
 
-  it('el servidor pinta siempre Entrar, y el formulario nunca iría en la URL', () => {
-    savePendingCode(pending());
-    const html = document.createElement('div');
-    html.innerHTML = renderToString(<AuthScreen next="/inicio" />);
-    expect(html.querySelector('h2')?.textContent).toBe('Entrar');
-    expect(html.querySelector('form')?.method).toBe('post');
+  it.each([
+    ['un código', () => savePendingCode({ mode: 'reset', email: EMAIL, expiresAt: inMinutes(8) }), 'Revisa tu correo'],
+    ['un aviso', () => saveLoginNotice({ email: EMAIL, error: 'Aviso' }), 'Entrar'],
+  ])('con %s guardado, la página espera oculta hasta su paso', async (_, save, title) => {
+    save();
+    arrive();
+    expect(marked()).toBe(true);
+    show();
+    expect(marked()).toBe(false);
+    expect(document.activeElement).toBe(await heading(title));
+  });
+
+  it('con el almacenamiento bloqueado no falla ni oculta nada', () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('bloqueado'); } });
+    expect(arrive).not.toThrow();
+    expect(marked()).toBe(false);
   });
 });
 
 it('Intro dos veces seguidas entra una vez', async () => {
   actions.loginAction.mockReturnValue(new Promise(() => {}));
-  show();
+  openForm();
   await userEvent.type(input('Email'), EMAIL);
   await userEvent.type(input('Contraseña'), 'x');
   const form = input('Email').form!;
