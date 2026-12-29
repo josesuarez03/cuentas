@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
 import { CodeStep } from './code-step';
@@ -130,6 +131,26 @@ describe('reenviar', () => {
     expect(code().value).toBe('');
     expect(password().value).toBe(PASSWORD);
     expect(button('Reenviar código (en 60 s)').disabled).toBe(true);
+  });
+
+  it('si se cierra antes de la respuesta, no vuelve a guardar el código', async () => {
+    let answer!: (v: unknown) => void;
+    actions.requestCodeAction.mockReturnValue(new Promise((r) => { answer = r; }));
+    const view = render(<CodeStep pending={PENDING} onDone={vi.fn()} onPasswordSaved={vi.fn()} />);
+    await advance(60_000);
+    await press('Reenviar código');
+    view.unmount();
+    await act(async () => { answer({ ok: true, expiresAt: '2026-12-28T10:11:00.000Z' }); });
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('lo guarda también con los efectos dobles de React en desarrollo', async () => {
+    render(<StrictMode><CodeStep pending={PENDING} onDone={vi.fn()} onPasswordSaved={vi.fn()} /></StrictMode>);
+    await advance(60_000);
+    const expiresAt = '2026-12-28T10:11:00.000Z';
+    actions.requestCodeAction.mockResolvedValue({ ok: true, expiresAt });
+    await press('Reenviar código');
+    expect(readPendingCode()).toEqual({ ...PENDING, expiresAt });
   });
 
   it('usa la espera que indica el servidor', async () => {

@@ -1,3 +1,6 @@
+import { CODE_TTL_MS, RESEND_MS } from '@/features/auth/domain/code-rules';
+import type { AuthFailure } from '@/features/auth/domain/credential-rules';
+
 const KEY = 'kuadrix.codigo';
 
 /** Código pedido y sin confirmar. Se guarda porque el iPhone puede recargar la app al volver del correo. */
@@ -27,4 +30,13 @@ export function readPendingCode(now = new Date()): PendingCode | null {
   if (pending && Date.parse(pending.expiresAt) > now.getTime()) return pending;
   clearPendingCode();
   return null;
+}
+
+/**
+ * `retryAt` significa que a este email le salió un código desde este dispositivo hace menos de 60 s: el iPhone pudo
+ * suspender la app antes de la respuesta, o se cerró el diálogo de Ajustes. Ese código sirve, con su caducidad real.
+ */
+export function acceptSentCode(result: { ok: true; expiresAt: string } | AuthFailure): { ok: true; expiresAt: string } | AuthFailure {
+  if (result.ok || !result.retryAt) return result;
+  return { ok: true, expiresAt: new Date(Date.parse(result.retryAt) - RESEND_MS + CODE_TTL_MS).toISOString() };
 }

@@ -87,13 +87,28 @@ describe('pedir el código', () => {
   });
 
   it('si no se puede, lo dice en la sección y deja volver a intentarlo', async () => {
-    actions.requestCodeAction.mockResolvedValue({ ok: false, error: 'Espera un minuto antes de pedir otro código.', retryAt: soon() });
+    actions.requestCodeAction.mockResolvedValue({ ok: false, error: 'Has pedido demasiados códigos. Prueba más tarde.' });
     show();
     await userEvent.click(button('Poner contraseña'));
-    expect((await screen.findByRole('alert')).textContent).toBe('Espera un minuto antes de pedir otro código.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Has pedido demasiados códigos. Prueba más tarde.');
     expect(button('Poner contraseña').disabled).toBe(false);
     expect(dialog()).toBeNull();
     expect(readPendingCode()).toBeNull();
+  });
+
+  it('si se cierra y se vuelve a pedir antes de 60 s, sigue con el código que ya salió', async () => {
+    show();
+    await open();
+    await userEvent.click(button('Cerrar'));
+    await waitFor(() => expect(dialog()).toBeNull());
+    const sentAt = Date.now() - 20_000;
+    actions.requestCodeAction.mockResolvedValue({
+      ok: false, error: 'Espera un minuto antes de pedir otro código.', retryAt: new Date(sentAt + 60_000).toISOString(),
+    });
+    const box = await open();
+    expect(within(box).getByRole<HTMLButtonElement>('button', { name: /^Reenviar código \(en/ }).disabled).toBe(true);
+    expect(screen.queryByText(/Espera un minuto/)).toBeNull();
+    expect(readPendingCode()).toEqual({ mode: 'reset', email: EMAIL, expiresAt: new Date(sentAt + 600_000).toISOString() });
   });
 
   it('sin conexión, el botón está desactivado', () => {

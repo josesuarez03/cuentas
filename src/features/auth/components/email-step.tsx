@@ -1,6 +1,6 @@
 'use client';
 
-import type { PendingCode } from '@/features/auth/client/pending-code';
+import { acceptSentCode, type PendingCode } from '@/features/auth/client/pending-code';
 import { useAuthRequest } from '@/features/auth/client/use-auth-request';
 import { normalizeEmail } from '@/features/auth/domain/code-rules';
 import { isValidName, NAME_ERROR } from '@/features/auth/domain/credential-rules';
@@ -32,7 +32,7 @@ export function EmailStep({ mode, email: initialEmail, name = '', onSent, onSign
       fullName = `${typed('firstName')} ${typed('lastName')}`;
       if (!typed('firstName') || !typed('lastName') || !isValidName(fullName)) return fail(NAME_ERROR);
     }
-    const result = await run('send', () => requestCodeAction({ mode, email }));
+    const result = await run('send', async () => acceptSentCode(await requestCodeAction({ mode, email })));
     if (result?.ok) onSent({ mode, email, name: fullName, expiresAt: result.expiresAt });
   }
 
@@ -58,7 +58,10 @@ export function EmailStep({ mode, email: initialEmail, name = '', onSent, onSign
             Crear cuenta
           </Button>
         )}
-        <Button type="button" variant="link" onClick={onBack}>{mode === 'signup' ? 'Ya tengo cuenta' : 'Volver a Entrar'}</Button>
+        {/* Mientras se envía no: la respuesta sacaría de Entrar a quien ya hubiera vuelto. */}
+        <Button type="button" variant="link" disabled={busy !== null} onClick={onBack}>
+          {mode === 'signup' ? 'Ya tengo cuenta' : 'Volver a Entrar'}
+        </Button>
       </div>
     </form>
   );

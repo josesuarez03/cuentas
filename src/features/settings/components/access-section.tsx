@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { saveLoginNotice } from '@/features/auth/client/login-notice';
-import { clearPendingCode, type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
+import { acceptSentCode, clearPendingCode, type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
 import { useAuthRequest } from '@/features/auth/client/use-auth-request';
 import { CodeStep } from '@/features/auth/components/code-step';
 import { FormError } from '@/features/auth/components/field';
@@ -39,7 +39,7 @@ function AccessDetails({ email, hasPassword, hasGoogle }: Access) {
   const [pending, setPending] = useState(() => resumable(email));
 
   async function requestCode() {
-    const result = await run('code', () => requestCodeAction({ mode: 'reset', email }));
+    const result = await run('code', async () => acceptSentCode(await requestCodeAction({ mode: 'reset', email })));
     if (!result?.ok) return;
     const next: PendingCode = { mode: 'reset', email, expiresAt: result.expiresAt };
     savePendingCode(next);

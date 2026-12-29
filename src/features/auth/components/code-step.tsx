@@ -40,6 +40,11 @@ export function CodeStep({ pending, onDone, onPasswordSaved, onChangeEmail }: {
   const [resendAt, setResendAt] = useState(() => resendTime(pending.expiresAt));
   const [resent, setResent] = useState(false);
   const wait = useSecondsUntil(resendAt);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true; // aquí y no al crearlo: en desarrollo React desmonta y monta los efectos dos veces
+    return () => { mounted.current = false; };
+  }, []);
 
   async function confirm(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -59,7 +64,7 @@ export function CodeStep({ pending, onDone, onPasswordSaved, onChangeEmail }: {
   async function resend() {
     setResent(false);
     const result = await run('resend', () => requestCodeAction({ mode, email }));
-    if (!result) return;
+    if (!result || !mounted.current) return; // con el diálogo ya cerrado, guardarlo lo reabriría en /login
     if (result.ok) {
       savePendingCode({ ...pending, expiresAt: result.expiresAt });
       setResendAt(resendTime(result.expiresAt));

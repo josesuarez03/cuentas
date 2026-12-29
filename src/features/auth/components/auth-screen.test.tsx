@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -204,6 +204,55 @@ describe('Crear cuenta', () => {
     await open();
     expect(button('Continuar').disabled).toBe(true);
   });
+
+  it('si el código ya había salido y la respuesta se perdió, sigue en el paso del código', async () => {
+    const sentAt = Date.now() - 20_000;
+    actions.requestCodeAction.mockResolvedValue({
+      ok: false, error: 'Espera un minuto antes de pedir otro código.', retryAt: new Date(sentAt + 60_000).toISOString(),
+    });
+    await open();
+    await userEvent.type(input('Nombre'), 'Ana');
+    await userEvent.type(input('Apellido'), 'Pérez');
+    await userEvent.type(input('Email'), EMAIL);
+    await press('Continuar');
+    expect(await heading('Revisa tu correo')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button(/^Reenviar código \(en (40|3\d) s\)$/).disabled).toBe(true);
+    expect(readPendingCode()).toEqual({
+      mode: 'signup', email: EMAIL, name: 'Ana Pérez', expiresAt: new Date(sentAt + 600_000).toISOString(),
+    });
+  });
+
+  it('con el cupo agotado no hay código que escribir: lo dice y se queda', async () => {
+    actions.requestCodeAction.mockResolvedValue({ ok: false, error: 'Has pedido demasiados códigos. Prueba más tarde.' });
+    await open();
+    await userEvent.type(input('Nombre'), 'Ana');
+    await userEvent.type(input('Apellido'), 'Pérez');
+    await userEvent.type(input('Email'), EMAIL);
+    await press('Continuar');
+    expect((await screen.findByRole('alert')).textContent).toBe('Has pedido demasiados códigos. Prueba más tarde.');
+    expect(readPendingCode()).toBeNull();
+  });
+
+  it.each([['Crear cuenta', 'Ya tengo cuenta'], ['He olvidado mi contraseña', 'Volver a Entrar']])(
+    'en «%s», mientras se envía no deja irse con «%s»', async (screenName, back) => {
+      let answer!: (v: unknown) => void;
+      actions.requestCodeAction.mockReturnValue(new Promise((r) => { answer = r; }));
+      show();
+      await press(screenName);
+      fireEvent.change(input('Email'), { target: { value: EMAIL } });
+      if (screenName === 'Crear cuenta') {
+        fireEvent.change(input('Nombre'), { target: { value: 'Ana' } });
+        fireEvent.change(input('Apellido'), { target: { value: 'Pérez' } });
+      }
+      expect(button(back).disabled).toBe(false);
+      await press('Continuar');
+      expect(button('Enviando…').disabled).toBe(true);
+      expect(button(back).disabled).toBe(true);
+      await act(async () => { answer({ ok: false, error: 'No hemos podido enviar el código. Inténtalo de nuevo.' }); });
+      expect(button(back).disabled).toBe(false);
+    },
+  );
 
   it('«Ya tengo cuenta» vuelve a Entrar', async () => {
     await open();
