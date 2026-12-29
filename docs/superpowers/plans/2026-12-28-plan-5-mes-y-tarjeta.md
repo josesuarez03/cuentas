@@ -369,7 +369,7 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 
 **Interfaces — Produces:** `Catalog.accounts[]` añade `chargeDay: number | null`. `PurchaseFields` (fecha, forma de pago, cuotas) y `PurchaseSheet({ entry, catalog, ym, onDone })`.
 
-- [ ] **Step 1: Pruebas que fallan** (reloj en 10/01/2027)
+- [x] **Step 1: Pruebas que fallan** (reloj en 10/01/2027)
   - En «Gasto», elegir Tarjeta BBVA muestra la fecha con `2027-01-10`, «Pago completo» / «Fraccionar» y «Se cobra el 5 feb · cuenta en Febrero». Con otra cuenta, no se ven.
   - «Fraccionar» con 3 cuotas y 60,00 € añade «3 cuotas de 20,00 €»; con 100,00 €, «La primera de 33,34 €; las demás, de 33,33 €».
   - Guardar llama a `createPurchaseAction` con `totalCents: 6000, installments: 3`; el botón queda desactivado mientras guarda, así que un doble toque crea una sola compra.
@@ -377,9 +377,9 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
   - `PurchaseSheet` sin cobros: edita todo. Con cobros: solo nombre, categoría e importe de la cuota; al cambiar el importe pregunta «Solo esta» o «Esta y las siguientes».
   - Eliminar pide confirmación: «Se quitará la compra entera.»; con cuotas en meses cerrados: «Se conservan las cuotas de meses cerrados y se quitan las demás.»
   - Pasar un puntual a la tarjeta en `EditEntrySheet` muestra `PurchaseFields`, avisa «Pasará a Febrero» si cambia de mes, y usa `convertEntryToPurchaseAction`. En un pago completo sin cobrar, elegir otra cuenta usa `convertPurchaseToEntryAction`.
-- [ ] **Step 2:** `pnpm test src/features/cards src/features/month` → FAIL.
-- [ ] **Step 3:** Implementa. Tras guardar, invalida `['month']`, `wealthKey` y `settingsKey`.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: apuntar compras con tarjeta, completas o a cuotas`.
+- [x] **Step 2:** `pnpm test src/features/cards src/features/month` → FAIL.
+- [x] **Step 3:** Implementa. Tras guardar, invalida `['month']`, `wealthKey` y `settingsKey`.
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: apuntar compras con tarjeta, completas o a cuotas`.
 
 ---
 
