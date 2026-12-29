@@ -448,13 +448,13 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 - Modify: `src/features/wealth/components/update-balance-sheet.tsx`, `src/features/month/components/form-fields.tsx`, y los demás campos de importe que salgan de `grep -rn 'inputMode="decimal"' src`
 - Test: `update-balance-sheet.test.tsx`, `offline-forms.test.tsx`
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - «Saldo de hoy (€)» tiene `inputMode="decimal"`; con saldo 0, al enfocar queda seleccionado `0,00`, y escribir `1250` guarda 125000.
   - El interruptor «En descubierto» guarda −5000 con `50,00`; se abre activado si el estimado es negativo. No aparece en tarjetas. Pegar `−50,00` sigue guardando −5000.
   - `TextField` con `inputMode="decimal"` selecciona su contenido al enfocar.
-- [ ] **Step 2:** `pnpm test src/features/wealth src/features/month` → FAIL.
-- [ ] **Step 3:** Implementa y quita el texto «Si estás en descubierto, empieza con −.»
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `fix: el saldo abre el teclado numérico`.
+- [x] **Step 2:** `pnpm test src/features/wealth src/features/month` → FAIL.
+- [x] **Step 3:** Implementa y quita el texto «Si estás en descubierto, empieza con −.»
+- [x] **Step 4:** `pnpm test` → PASS. Commit `fix: el saldo abre el teclado numérico`.
 
 ---
 
