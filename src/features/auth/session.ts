@@ -7,7 +7,7 @@ import { auth } from '@/features/auth/auth';
 import { safeNext } from '@/features/auth/safe-next';
 
 // Una sola lectura de la sesión por petición (layout y página llaman a requireUser).
-// La caché es por petición: un login/logout dentro de la misma petición seguiría viendo la sesión anterior.
+// Un login o logout en la misma petición solo pasa inadvertido si ese mismo render ya había leído antes la sesión.
 export const getSessionState = cache(async () => {
   // Si una acción acaba de cambiar la sesión, Next repinta en la misma petición: `headers()` trae aún la cookie
   // anterior y solo `cookies()` tiene la nueva. Sin esto, cambiar la contraseña desde Ajustes llevaba a /login.

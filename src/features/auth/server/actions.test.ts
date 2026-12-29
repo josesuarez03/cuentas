@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as s from '@/db/schema';
@@ -238,6 +239,45 @@ describe('crear cuenta', () => {
     });
     expect(await db.select().from(s.user)).toEqual([]);
     expect(await completeCodeAction(input)).toEqual({ ok: true });
+  });
+});
+
+describe('entrar después con Google', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  /** Un token como los de Google, firmado con una clave propia que se sirve en lugar de la suya: no sale a la red. */
+  function googleIdToken(claims: object): string {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'prueba', alg: 'RS256', use: 'sig' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+      expect(String(url)).toBe('https://www.googleapis.com/oauth2/v3/certs');
+      return Response.json({ keys: [jwk] });
+    }));
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const iat = Math.floor(Date.now() / 1000);
+    const body = `${part({ alg: 'RS256', kid: 'prueba' })}.${part({ iss: 'https://accounts.google.com', aud: 'id', iat, exp: iat + 3600, ...claims })}`;
+    return `${body}.${sign('sha256', Buffer.from(body), privateKey).toString('base64url')}`;
+  }
+
+  it('con el mismo email enlaza con la misma cuenta y conserva el nombre y la contraseña', async () => {
+    await signup();
+    const [before] = await db.select().from(s.user);
+    const token = googleIdToken({ sub: 'google-1', email: EMAIL, email_verified: true, name: 'Ana de Google' });
+
+    const response = await auth.handler(new Request('http://localhost:3000/api/auth/sign-in/social', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ provider: 'google', idToken: { token } }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).user.id).toBe(before.id);
+    expect(await db.select().from(s.user)).toMatchObject([{ id: before.id, name: 'Ana Pérez', email: EMAIL, emailVerified: true }]);
+    const accounts = await db.select().from(s.account);
+    expect(accounts.map((a) => [a.providerId, a.accountId, a.userId]).sort()).toEqual([
+      ['credential', before.id, before.id], ['google', 'google-1', before.id],
+    ]);
+    expect(await loginAction({ email: EMAIL, password: PASSWORD })).toEqual({ ok: true });
   });
 });
 
