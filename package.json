@@ -12,6 +12,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "seed": "tsx --env-file=.env.local scripts/seed.ts",
+    "move-payroll": "tsx --env-file=.env.local scripts/move-payroll.ts",
     "e2e": "playwright test",
     "e2e:db": "docker compose -f e2e/compose.yml up -d --wait",
     "e2e:build": "node --env-file=e2e/e2e.env node_modules/next/dist/bin/next build --turbopack",
