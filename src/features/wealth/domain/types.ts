@@ -3,6 +3,7 @@ export type AccountType = 'checking' | 'savings' | 'joint' | 'credit_card' | 'in
 export interface AccountBalance {
   accountId: string;
   name: string;
+  bank: string;
   type: AccountType;
   realCents: number | null;      // último snapshot (con signo; tarjeta negativa)
   realDate: string | null;       // ISO del snapshot

@@ -8,6 +8,7 @@ import { parseEuros } from '@/lib/money';
 import { ACCOUNT_TYPE_LABEL, type SettingsAccount } from '@/features/settings/domain/types';
 import { useEditor } from '@/features/settings/hooks/use-editor';
 import { createAccountAction, updateAccountAction } from '@/features/settings/server/general-actions';
+import { groupByBank } from '@/features/wealth/domain/banks';
 import type { AccountType } from '@/features/wealth/domain/types';
 import { FormSheet } from '@/shared/components/form-sheet';
 import { SwipeRow } from '@/shared/components/swipe-row';
@@ -107,6 +108,26 @@ export function AccountsSection({ accounts }: { accounts: SettingsAccount[] }) {
   const online = useOnline();
   const { item, add, edit, close, sheet, formKey } = useEditor<SettingsAccount>(ADD_ID);
 
+  const row = (a: SettingsAccount) => (
+    <li key={a.id}>
+      <SwipeRow
+        id={a.id}
+        label={`Editar ${a.name}`}
+        onPress={() => edit(a)}
+        disabled={!online}
+        actions={[{ label: 'Editar', tone: 'neutral', onSelect: () => edit(a) }]}
+      >
+        <span className="flex min-h-14 flex-col justify-center py-1.5">
+          <span className="truncate text-[15px] text-ink">{a.name}</span>
+          <span className="truncate text-[13px] leading-[18px] text-ink-muted">{[ACCOUNT_TYPE_LABEL[a.type], a.bank].filter(Boolean).join(' · ')}</span>
+          {a.type === 'credit_card' && a.paymentAccountId === null && (
+            <span className="text-[13px] leading-[18px] text-aviso">Elige desde qué cuenta se paga</span>
+          )}
+        </span>
+      </SwipeRow>
+    </li>
+  );
+
   return (
     <SettingsSection
       id="ajustes-cuentas"
@@ -114,25 +135,18 @@ export function AccountsSection({ accounts }: { accounts: SettingsAccount[] }) {
       action={<Button id={ADD_ID} variant="outline" className="min-h-11 text-[15px]" onClick={add}>Añadir cuenta</Button>}
     >
       <ul className="divide-y divide-line">
-        {accounts.map((a) => (
-          <li key={a.id}>
-            <SwipeRow
-              id={a.id}
-              label={`Editar ${a.name}`}
-              onPress={() => edit(a)}
-              disabled={!online}
-              actions={[{ label: 'Editar', tone: 'neutral', onSelect: () => edit(a) }]}
-            >
-              <span className="flex min-h-14 flex-col justify-center py-1.5">
-                <span className="truncate text-[15px] text-ink">{a.name}</span>
-                <span className="truncate text-[13px] leading-[18px] text-ink-muted">{[ACCOUNT_TYPE_LABEL[a.type], a.bank].filter(Boolean).join(' · ')}</span>
-                {a.type === 'credit_card' && a.paymentAccountId === null && (
-                  <span className="text-[13px] leading-[18px] text-aviso">Elige desde qué cuenta se paga</span>
-                )}
-              </span>
-            </SwipeRow>
-          </li>
-        ))}
+        {groupByBank(accounts).map((g) => {
+          if (!g.grouped) return row(g.accounts[0]);
+          const id = `ajustes-banco-${g.accounts[0].id}`;
+          return (
+            <li key={g.accounts[0].id}>
+              <h3 id={id} className="flex min-h-11 items-center py-2 text-[15px] font-semibold text-ink">
+                <span className="min-w-0 break-words">{`${g.bank} · ${g.accounts.length} cuentas`}</span>
+              </h3>
+              <ul aria-labelledby={id} className="divide-y divide-line border-t border-line pl-4">{g.accounts.map(row)}</ul>
+            </li>
+          );
+        })}
       </ul>
       <FormSheet
         {...sheet}

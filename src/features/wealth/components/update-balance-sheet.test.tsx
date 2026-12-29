@@ -22,7 +22,7 @@ beforeAll(() => {
 });
 afterEach(() => { cleanup(); online.useOnline.mockReturnValue(true); });
 
-const card: AccountBalance = { accountId: 't', name: 'Tarjeta BBVA', type: 'credit_card', realCents: -40000, realDate: '2026-10-20T00:00:00.000Z', estimatedCents: -40000, diffCents: 0, stale: false };
+const card: AccountBalance = { accountId: 't', name: 'Tarjeta BBVA', bank: 'BBVA', type: 'credit_card', realCents: -40000, realDate: '2026-10-20T00:00:00.000Z', estimatedCents: -40000, diffCents: 0, stale: false };
 const checking: AccountBalance = { ...card, accountId: 'p', name: 'BBVA principal', type: 'checking', realCents: 100000, estimatedCents: 120000 };
 
 describe('UpdateBalanceSheet', () => {

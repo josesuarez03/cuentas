@@ -53,7 +53,7 @@ async function loadPurchases(db: Db, userId: string) {
 
 export async function getWealth(db: Db, userId: string, now: Date = new Date()): Promise<WealthView> {
   const [accounts, snapshots, entryRows, purchases, pocketRows, fundRows, loanRows] = await Promise.all([
-    db.select({ id: s.bankAccounts.id, name: s.bankAccounts.name, type: s.bankAccounts.type })
+    db.select({ id: s.bankAccounts.id, name: s.bankAccounts.name, bank: s.bankAccounts.bank, type: s.bankAccounts.type })
       .from(s.bankAccounts)
       .where(eq(s.bankAccounts.userId, userId))
       .orderBy(asc(s.bankAccounts.name)),

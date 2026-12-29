@@ -25,8 +25,8 @@ const base: MonthViewBase = {
 
 const wealth: WealthView = {
   accounts: [
-    { accountId: 'p', name: 'BBVA principal', type: 'checking', realCents: 1, realDate: '2026-09-12T10:00:00.000Z', estimatedCents: 1, diffCents: 0, stale: true },
-    { accountId: 't', name: 'Trade', type: 'investment', realCents: 1, realDate: '2026-10-20T10:00:00.000Z', estimatedCents: 1, diffCents: 0, stale: false },
+    { accountId: 'p', name: 'BBVA principal', bank: 'BBVA', type: 'checking', realCents: 1, realDate: '2026-09-12T10:00:00.000Z', estimatedCents: 1, diffCents: 0, stale: true },
+    { accountId: 't', name: 'Trade', bank: 'Trade', type: 'investment', realCents: 1, realDate: '2026-10-20T10:00:00.000Z', estimatedCents: 1, diffCents: 0, stale: false },
   ],
   totalCents: 2, variationCents: null, previousYearMonth: '2026-09',
   loans: [{ id: 'l1', person: 'Juan', amountCents: 20000, lentYearMonth: '2026-09', note: 'Cena' }],

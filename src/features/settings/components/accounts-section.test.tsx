@@ -80,6 +80,37 @@ describe('lista de cuentas', () => {
   });
 });
 
+describe('cuentas por banco', () => {
+  const trade: SettingsAccount = { ...bbva, id: 'trade', name: 'Trade', bank: 'Trade' };
+
+  it('junta las del mismo banco bajo su nombre, sin importe, y deja sueltas las demás', () => {
+    ui([bbva, visa, trade]);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['BBVA · 2 cuentas']);
+    const group = within(screen.getByRole('list', { name: 'BBVA · 2 cuentas' }));
+    expect(group.getAllByRole('button', { name: /^Editar ./ }).map((b) => b.id)).toEqual(['bbva', 'visa']);
+    expect(screen.getByRole('button', { name: 'Editar Trade' })).toBeTruthy();
+    expect(screen.queryByText(/€/)).toBeNull();
+  });
+
+  it('si al guardar la cuenta entra en un grupo, el foco vuelve a su fila', async () => {
+    const client = new QueryClient();
+    const tree = (accounts: SettingsAccount[]) => (
+      <QueryClientProvider client={client}><AccountsSection accounts={accounts} /></QueryClientProvider>
+    );
+    const { rerender } = render(tree([bbva, trade]));
+    vi.mocked(updateAccountAction).mockImplementation(async () => {
+      rerender(tree([bbva, { ...trade, bank: 'bbva' }]));
+      return { ok: true };
+    });
+    await open('Editar Trade');
+    await fill('Banco', 'bbva');
+    await save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const group = within(screen.getByRole('list', { name: 'BBVA · 2 cuentas' }));
+    await waitFor(() => expect(document.activeElement).toBe(group.getByRole('button', { name: 'Editar Trade' })));
+  });
+});
+
 describe('formulario de cuenta', () => {
   it('solo una tarjeta tiene «Día de cobro» y «Se paga desde»', async () => {
     ui();

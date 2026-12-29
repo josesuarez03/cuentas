@@ -5,7 +5,7 @@ import type { AccountType, PendingLoan, WealthPoint, WealthView } from './types'
 
 export interface Snapshot { accountId: string; balanceCents: number; date: Date }
 export interface Flow { accountId: string; cents: number; at: Date }
-export interface AccountRef { id: string; name: string; type: AccountType }
+export interface AccountRef { id: string; name: string; bank: string; type: AccountType }
 
 interface BuildInput {
   accounts: AccountRef[];
@@ -113,6 +113,7 @@ export function buildWealth({ accounts, snapshots, flows, loans, now }: BuildInp
     accounts: current.map(({ account, snapshot, estimatedCents }) => ({
       accountId: account.id,
       name: account.name,
+      bank: account.bank,
       type: account.type,
       realCents: snapshot?.balanceCents ?? null,
       realDate: snapshot?.date.toISOString() ?? null,

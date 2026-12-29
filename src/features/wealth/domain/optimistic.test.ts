@@ -4,8 +4,8 @@ import { withSnapshot } from './optimistic';
 
 const view: WealthView = {
   accounts: [
-    { accountId: 'p', name: 'BBVA principal', type: 'checking', realCents: 100000, realDate: '2026-09-01T00:00:00.000Z', estimatedCents: 120000, diffCents: 20000, stale: true },
-    { accountId: 't', name: 'Tarjeta', type: 'credit_card', realCents: -40000, realDate: '2026-10-20T00:00:00.000Z', estimatedCents: -40000, diffCents: 0, stale: false },
+    { accountId: 'p', name: 'BBVA principal', bank: 'BBVA', type: 'checking', realCents: 100000, realDate: '2026-09-01T00:00:00.000Z', estimatedCents: 120000, diffCents: 20000, stale: true },
+    { accountId: 't', name: 'Tarjeta', bank: 'BBVA', type: 'credit_card', realCents: -40000, realDate: '2026-10-20T00:00:00.000Z', estimatedCents: -40000, diffCents: 0, stale: false },
   ],
   totalCents: 80000, variationCents: 5000, previousYearMonth: '2026-09', loans: [], history: [],
 };

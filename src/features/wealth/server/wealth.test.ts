@@ -177,3 +177,9 @@ describe('tarjeta y mes preparado', () => {
     expect(await estimates('2027-02-28T12:00:00Z')).toEqual([217000, 0]);
   });
 });
+
+it('cada cuenta trae su banco', async () => {
+  await db.update(s.bankAccounts).set({ bank: 'Mi banco' }).where(eq(s.bankAccounts.id, f.accounts.principal));
+  const w = await getWealth(db, f.userId, NOW);
+  expect(w.accounts.find((a) => a.accountId === f.accounts.principal)!.bank).toBe('Mi banco');
+});

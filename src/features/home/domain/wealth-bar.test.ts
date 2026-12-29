@@ -3,7 +3,7 @@ import type { AccountBalance } from '@/features/wealth/domain/types';
 import { wealthBar } from './wealth-bar';
 
 const acc = (accountId: string, cents: number | null, type: AccountBalance['type'] = 'checking'): AccountBalance =>
-  ({ accountId, name: accountId, type, realCents: cents, realDate: null, estimatedCents: cents, diffCents: 0, stale: false });
+  ({ accountId, name: accountId, bank: '', type, realCents: cents, realDate: null, estimatedCents: cents, diffCents: 0, stale: false });
 
 describe('wealthBar', () => {
   it('segmentos de las cuentas en positivo que suman 100 y leyenda con todas las que tienen saldo', () => {

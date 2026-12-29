@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildWealth, estimateAt, flowsOfEntry, flowsOfPurchase, type AccountRef, type Flow } from './estimate';
 
-const principal: AccountRef = { id: 'p', name: 'BBVA principal', type: 'checking' };
-const tarjeta: AccountRef = { id: 't', name: 'Tarjeta BBVA', type: 'credit_card' };
+const principal: AccountRef = { id: 'p', name: 'BBVA principal', bank: 'BBVA', type: 'checking' };
+const tarjeta: AccountRef = { id: 't', name: 'Tarjeta BBVA', bank: 'BBVA', type: 'credit_card' };
 const d = (iso: string) => new Date(iso);
 const NOW = d('2026-10-27T12:00:00Z');
 
@@ -125,7 +125,7 @@ describe('buildWealth', () => {
   it('la tarjeta resta del total y la diferencia es estimado − real', () => {
     const w = buildWealth({ accounts: [principal, tarjeta], snapshots, flows: [{ accountId: 'p', cents: -10000, at: d('2026-10-05T00:00:00Z') }], loans: [], now: NOW });
     expect(w.totalCents).toBe(290000 - 40000);
-    expect(w.accounts[0]).toMatchObject({ realCents: 300000, estimatedCents: 290000, diffCents: -10000, stale: true });
+    expect(w.accounts[0]).toMatchObject({ bank: 'BBVA', realCents: 300000, estimatedCents: 290000, diffCents: -10000, stale: true });
     expect(w.accounts[1]).toMatchObject({ estimatedCents: -40000, diffCents: 0, stale: false });
   });
   it('variación null si una cuenta no tenía saldo al empezar el mes', () => {
