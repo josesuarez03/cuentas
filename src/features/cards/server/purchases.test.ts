@@ -9,6 +9,7 @@ import { reopenMonth } from '@/features/month/server/lifecycle';
 import { ensureMonth } from '@/features/month/server/months';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
+import { FUTURE_DATE } from '../domain/date-error';
 import {
   createPurchase, deletePurchase, getPurchase, updateInstallmentAmount, updatePurchase, type PurchaseInput,
 } from './purchases';
@@ -123,6 +124,61 @@ describe('createPurchase', () => {
     await db.update(s.bankAccounts).set({ chargeDay: null }).where(eq(s.bankAccounts.id, f.accounts.tarjeta));
     await create(dinner());
     expect((await installments())[0].chargeOn).toBe('2027-01-05');
+  });
+});
+
+describe('año equivocado', () => {
+  const PAID = new RangeError('Todas las cuotas ya se habrían cobrado. Cambia la fecha.');
+
+  it('rechaza una compra a cuotas a la que no le queda nada por cobrar', async () => {
+    await expect(create(shoes({ purchaseDate: '2026-01-10' }))).rejects.toThrow(PAID);
+    expect(await purchases()).toEqual([]);
+  });
+
+  it('tampoco deja mover ahí una compra sin cobrar', async () => {
+    const id = await create(shoes());
+    await expect(updatePurchase(db, f.userId, id, shoes({ purchaseDate: '2026-01-10' }), now)).rejects.toThrow(PAID);
+    expect(await installments()).toHaveLength(3);
+  });
+
+  it('una compra ya pagada del todo se sigue pudiendo editar', async () => {
+    const id = await create(shoes());
+    const later = new Date('2027-12-10T12:00:00Z');
+    await db.update(s.cardInstallments).set({ assumedPaid: true });
+    await updatePurchase(db, f.userId, id, shoes({ name: 'Botas' }), later);
+    expect((await purchases())[0].name).toBe('Botas');
+  });
+});
+
+describe('compras de un pago desglosado', () => {
+  /** El plan empieza en marzo: su fecha de compra, un mes antes, aún no ha llegado. */
+  const planned = (over: Partial<PurchaseInput> = {}) => shoes({ purchaseDate: '2027-02-05', ...over });
+  let id: string;
+  beforeEach(async () => {
+    id = await create(planned(), new Date('2027-02-05T12:00:00Z'));
+    await db.update(s.cardPurchases).set({ debtIncluded: true });
+  });
+  const visa = async () => (await db.insert(s.bankAccounts)
+    .values({ userId: f.userId, name: 'Visa', bank: 'ING', type: 'credit_card' }).returning())[0].id;
+
+  it('no cambian de tarjeta', async () => {
+    await expect(updatePurchase(db, f.userId, id, planned({ accountId: await visa() }), new Date('2027-02-06T12:00:00Z')))
+      .rejects.toThrow(new RangeError('Esta compra viene de un pago desglosado y no puede cambiar de cuenta.'));
+    expect((await purchases())[0].accountId).toBe(f.accounts.tarjeta);
+    expect(await getPurchase(db, f.userId, id, now)).toMatchObject({ debtIncluded: true });
+  });
+
+  it('con la fecha futura que ya tenían se cambian el total y las cuotas', async () => {
+    await updatePurchase(db, f.userId, id, planned({ totalCents: 8000, installments: 4 }), now);
+    expect((await installments()).map((i) => [i.chargeOn, i.amountCents])).toEqual([
+      ['2027-03-05', 2000], ['2027-04-05', 2000], ['2027-05-05', 2000], ['2027-06-05', 2000],
+    ]);
+  });
+
+  it('otra fecha futura, o la misma con otra tarjeta, se rechaza', async () => {
+    await expect(updatePurchase(db, f.userId, id, planned({ purchaseDate: '2027-02-06' }), now)).rejects.toThrow(new RangeError(FUTURE_DATE));
+    await db.update(s.cardPurchases).set({ debtIncluded: false });
+    await expect(updatePurchase(db, f.userId, id, planned({ accountId: await visa() }), now)).rejects.toThrow(new RangeError(FUTURE_DATE));
   });
 });
 
@@ -359,7 +415,7 @@ describe('getPurchase', () => {
     const id = await create(shoes({ totalCents: 10000 }));
     expect(await read(id)).toEqual({
       id, accountId: f.accounts.tarjeta, categoryId: f.categories.piso, categoryName: 'Piso', name: 'Zapatillas',
-      purchaseDate: '2027-01-10', totalCents: 10000, installmentsTotal: 3, charged: false, hasClosed: false,
+      purchaseDate: '2027-01-10', totalCents: 10000, installmentsTotal: 3, charged: false, hasClosed: false, debtIncluded: false,
       installments: [[1, 3334, true], [2, 3333, true], [3, 3333, true]],
     });
   });

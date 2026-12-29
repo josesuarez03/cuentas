@@ -1,4 +1,4 @@
-import { formatShortIso, type IsoDate } from '@/lib/iso-date';
+import { formatShortIso, todayIso, type IsoDate } from '@/lib/iso-date';
 import { addMonths, diffMonths, formatMonthName, type YearMonth } from '@/lib/year-month';
 
 /** Día de cobro de una tarjeta que no lo tiene guardado. */
@@ -9,6 +9,9 @@ export const isChargeDay = (day: number) => Number.isInteger(day) && day >= 1 &&
 export const MAX_INSTALLMENTS = 120;
 /** Al desglosar un pago a plazos. */
 export const PARTS_EXCEED = 'Las compras suman más que la cuota.';
+
+/** El saldo guardado de la tarjeta ya incluye su deuda: en otra cuenta se contaría dos veces. */
+export const FROM_SPLIT_PLAN = 'Esta compra viene de un pago desglosado y no puede cambiar de cuenta.';
 
 export interface ScheduledInstallment { number: number; chargeOn: IsoDate; amountCents: number }
 
@@ -55,9 +58,11 @@ export function buildSchedule(p: {
 
 const chargeMonthName = (chargeOn: IsoDate) => formatMonthName(chargeOn.slice(0, 7)).split(' ')[0];
 
-/** `'Se cobra el 5 feb · cuenta en Febrero'` */
-export function describeCharge(chargeOn: IsoDate): string {
-  return `Se cobra el ${formatShortIso(chargeOn)} · cuenta en ${chargeMonthName(chargeOn)}`;
+/** `'Se cobra el 5 feb · cuenta en Febrero'`; con el año si algo no es del actual, por si se ha escrito mal. */
+export function describeCharge(purchaseDate: IsoDate, chargeDay: number, today: IsoDate = todayIso()): string {
+  const chargeOn = chargeOnFor(purchaseDate, chargeDay);
+  const thisYear = [purchaseDate, chargeOn].every((d) => d.slice(0, 4) === today.slice(0, 4));
+  return `Se cobra el ${formatShortIso(chargeOn)}${thisYear ? '' : ` ${chargeOn.slice(0, 4)}`} · cuenta en ${chargeMonthName(chargeOn)}`;
 }
 
 /** Mes en que empieza a contar una compra (`'Febrero'`), o `null` si algo de ella cuenta en `ym`. */

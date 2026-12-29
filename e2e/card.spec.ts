@@ -85,7 +85,7 @@ test('una compra en 3 cuotas sale en el recibo que la cobra', async ({ page }) =
   await sheet.getByLabel('Número de cuotas').fill('3');
   await expect(sheet.getByText('3 cuotas de 20,00 €')).toBeVisible();
   // La fecha es hoy: según el día, el cobro cae en este mes o en el siguiente.
-  const charge = await sheet.getByText(/^Se cobra el 5 \S+ · cuenta en \S+$/).innerText();
+  const charge = await sheet.getByText(/^Se cobra el 5 \S+( \d{4})? · cuenta en \S+$/).innerText();
   const receipt = charge.endsWith(`cuenta en ${month}`) ? 'Tarjeta BBVA' : 'Próximo recibo';
   await sheet.getByRole('button', { name: 'Añadir', exact: true }).click();
   await expect(sheet).toBeHidden();

@@ -305,7 +305,7 @@ describe('MonthScreen: compras con tarjeta', () => {
     ] }) };
     vi.mocked(getPurchaseAction).mockImplementation(async (id) => ({ ok: true, purchase: {
       id, accountId: 'visa', categoryId: 'piso', categoryName: 'Piso', name: 'Zapatillas', purchaseDate: '2026-01-10',
-      totalCents: 6000, installmentsTotal: 1, charged: false, hasClosed: false,
+      totalCents: 6000, installmentsTotal: 1, charged: false, hasClosed: false, debtIncluded: false,
       installments: [{ id: 'i1', number: 1, amountCents: 6000, editable: true }],
     } }));
     vi.mocked(updatePurchaseAction).mockResolvedValue({ ok: true });

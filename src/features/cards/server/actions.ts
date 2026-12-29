@@ -7,6 +7,7 @@ import { cents, positiveCents } from '@/features/month/domain/amount-schema';
 import { toResult, type ActionResult } from '@/features/month/server/action-result';
 import type { EntryPatch } from '@/features/month/server/edit-entries';
 import { NotFoundError } from '@/features/month/server/entries';
+import { MIN_PURCHASE_DATE } from '../domain/date-error';
 import { MAX_INSTALLMENTS } from '../domain/schedule';
 import { convertEntryToPurchase, convertPurchaseToEntry, splitPlanIntoPurchases, type SplitPlanInput } from './convert';
 import {
@@ -25,7 +26,11 @@ const purchaseSchema = z.object({
   installments: z.number().int().min(1).max(MAX_INSTALLMENTS),
 });
 
-const newPurchaseSchema = purchaseSchema.extend({ id: z.uuid() });
+/** Al editar no hay mínimo: una compra antigua que ya está guardada debe poder cambiar de nombre. */
+const createSchema = purchaseSchema.extend({
+  purchaseDate: z.iso.date().refine((date) => date >= MIN_PURCHASE_DATE),
+});
+const newPurchaseSchema = createSchema.extend({ id: z.uuid() });
 
 const entrySchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -112,7 +117,7 @@ export async function deletePurchaseAction(
 
 export async function convertEntryToPurchaseAction(entryId: string, input: PurchaseInput): Promise<ActionResult> {
   const user = await requireUser();
-  const parsed = z.object({ entryId: z.uuid(), input: purchaseSchema }).safeParse({ entryId, input });
+  const parsed = z.object({ entryId: z.uuid(), input: createSchema }).safeParse({ entryId, input });
   if (!parsed.success) return { ok: false, error: INVALID_PURCHASE };
   try {
     await convertEntryToPurchase(db, user.id, parsed.data.entryId, parsed.data.input);

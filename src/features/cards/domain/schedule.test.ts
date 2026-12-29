@@ -37,7 +37,13 @@ describe('buildSchedule', () => {
 
 describe('describeCharge', () => {
   it('dice cuándo se cobra y en qué mes cuenta', () => {
-    expect(describeCharge('2027-02-05')).toBe('Se cobra el 5 feb · cuenta en Febrero');
+    expect(describeCharge('2027-01-10', 5, '2027-01-10')).toBe('Se cobra el 5 feb · cuenta en Febrero');
+  });
+  it('dice el año si el de la compra o el del cobro no es el actual', () => {
+    expect(describeCharge('2026-01-10', 5, '2027-01-10')).toBe('Se cobra el 5 feb 2026 · cuenta en Febrero');
+    expect(describeCharge('2026-12-20', 5, '2026-12-20')).toBe('Se cobra el 5 ene 2027 · cuenta en Enero');
+    // El cobro cae en el año actual, pero la compra se ha fechado un año antes.
+    expect(describeCharge('2025-12-20', 5, '2026-12-20')).toBe('Se cobra el 5 ene 2026 · cuenta en Enero');
   });
 });
 

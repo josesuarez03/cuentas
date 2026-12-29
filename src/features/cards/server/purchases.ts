@@ -7,8 +7,8 @@ import { lockUser } from '@/features/month/server/months';
 import { assertRefs } from '@/features/settings/server/templates';
 import { todayIso, type IsoDate } from '@/lib/iso-date';
 import { addMonths, currentYearMonth, formatMonthName, type YearMonth } from '@/lib/year-month';
-import { closedMonthText, FUTURE_DATE, missingMonthText } from '../domain/date-error';
-import { buildSchedule, DEFAULT_CHARGE_DAY, type ScheduledInstallment } from '../domain/schedule';
+import { ALL_CHARGED, closedMonthText, FUTURE_DATE, missingMonthText } from '../domain/date-error';
+import { buildSchedule, DEFAULT_CHARGE_DAY, FROM_SPLIT_PLAN, type ScheduledInstallment } from '../domain/schedule';
 
 export interface PurchaseInput {
   accountId: string;
@@ -34,6 +34,8 @@ export interface PurchaseDetail {
   charged: boolean;
   /** Tiene cuotas en meses cerrados, que se conservan al eliminarla. */
   hasClosed: boolean;
+  /** Viene de un pago desglosado: no puede cambiar de cuenta. */
+  debtIncluded: boolean;
   installments: { id: string; number: number; amountCents: number; editable: boolean }[];
 }
 
@@ -66,12 +68,17 @@ export async function materializeInstallments(db: Db, userId: string, ym: YearMo
     .onConflictDoNothing({ target: s.entries.cardInstallmentId });
 }
 
-async function scheduleFor(db: Db, userId: string, input: PurchaseInput, now: Date): Promise<ScheduledInstallment[]> {
+/** `stored` es la compra que se edita. */
+async function scheduleFor(
+  db: Db, userId: string, input: PurchaseInput, now: Date, stored?: { accountId: string; purchaseDate: IsoDate },
+): Promise<ScheduledInstallment[]> {
   assertAmount(input.totalCents);
   await assertRefs(db, userId, 'expense', input.categoryId, input.accountId);
   const chargeDay = (await cardChargeDays(db, userId)).get(input.accountId);
   if (chargeDay === undefined) throw new RangeError('Elige una tarjeta.');
-  if (input.purchaseDate > todayIso(now)) throw new RangeError(FUTURE_DATE);
+  // Un pago desglosado que aún no ha empezado lleva una fecha futura: vale mientras no se toque.
+  const keepsDate = stored?.purchaseDate === input.purchaseDate && stored.accountId === input.accountId;
+  if (!keepsDate && input.purchaseDate > todayIso(now)) throw new RangeError(FUTURE_DATE);
   return buildSchedule({ ...input, chargeDay });
 }
 
@@ -103,11 +110,13 @@ async function insertInstallments(
       throw new RangeError(missingMonthText(formatMonthName(ym)));
     }
   }
-  await db.insert(s.cardInstallments).values(schedule.map((i) => {
+  const rows = schedule.map((i) => {
     const ym = monthOfCharge(i);
     const status = statusOf.get(ym);
     return { ...i, purchaseId, assumedPaid: status === 'closed' || (status === undefined && ym < current) };
-  }));
+  });
+  if (rows.every((i) => i.assumedPaid)) throw new RangeError(ALL_CHARGED);
+  await db.insert(s.cardInstallments).values(rows);
   for (const month of existing) {
     if (month.status === 'open') await materializeInstallments(db, userId, month.yearMonth, month.id);
   }
@@ -191,6 +200,7 @@ export async function getPurchase(db: Db, userId: string, purchaseId: string, no
     installmentsTotal: purchase.installmentsTotal,
     charged: installments.some((i) => isCharged(i, now)),
     hasClosed: installments.some(inClosedMonth),
+    debtIncluded: purchase.debtIncluded,
     installments: installments.map((i) => ({ id: i.id, number: i.number, amountCents: i.amountCents, editable: !isSettled(i) })),
   };
 }
@@ -217,7 +227,8 @@ export async function updatePurchase(
       if (installments.some((i) => isCharged(i, now))) {
         throw new RangeError('Ya se ha cobrado una parte: solo puedes cambiar el nombre, la categoría y el importe de las cuotas.');
       }
-      const schedule = await scheduleFor(tx, userId, input, now);
+      if (purchase.debtIncluded && input.accountId !== purchase.accountId) throw new RangeError(FROM_SPLIT_PLAN);
+      const schedule = await scheduleFor(tx, userId, input, now, purchase);
       await deleteInstallments(tx, installments);
       await tx.update(s.cardPurchases).set(purchaseValues(input)).where(eq(s.cardPurchases.id, purchaseId));
       await insertInstallments(tx, userId, purchaseId, schedule, now);

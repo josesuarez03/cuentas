@@ -3,6 +3,7 @@
 import { useForm } from '@tanstack/react-form';
 import { useRef, useState } from 'react';
 import { isDateError } from '@/features/cards/domain/date-error';
+import { FROM_SPLIT_PLAN } from '@/features/cards/domain/schedule';
 import {
   LOAD_ERROR, useDeletePurchase, usePurchase, useSaveChargedPurchase, useSavePurchase,
 } from '@/features/cards/hooks/use-purchases';
@@ -39,7 +40,9 @@ function UnchargedForm({ purchase, catalog, ym, onDone }: {
   const { save, error, clearError, busy } = useSavePurchase(ym, purchase.id);
   const { name, categoryId, accountId, purchaseDate, totalCents, installmentsTotal } = purchase;
   const current = { name, categoryId, accountId, purchaseDate, totalCents, installments: installmentsTotal };
-  const accounts = catalog.accounts.filter((a) => a.chargeDay !== null || installmentsTotal === 1);
+  const accounts = catalog.accounts.filter((a) => (
+    purchase.debtIncluded ? a.id === accountId : a.chargeDay !== null || installmentsTotal === 1
+  ));
 
   const form = useForm({
     defaultValues: {
@@ -85,16 +88,21 @@ function UnchargedForm({ purchase, catalog, ym, onDone }: {
       <form.Field name="accountId">
         {(field) => <SelectField field={field} label="Cuenta" emptyText="" disabled={busy} options={accounts.map((a) => ({ value: a.id, label: a.name }))} />}
       </form.Field>
+      {purchase.debtIncluded && <p className="text-[13px] text-ink-muted">{FROM_SPLIT_PLAN}</p>}
 
       <form.Subscribe selector={(state) => state.values}>
         {(values) => {
           const chargeDay = chargeDayOf(catalog, values.accountId);
+          const storedDate = values.accountId === accountId ? purchaseDate : undefined;
           return chargeDay === null ? (
             <p className="text-[13px] text-aviso">Será un gasto puntual del mes actual</p>
           ) : (
-            <form.Field name="terms" validators={{ onSubmit: ({ value }) => termsProblem(value) }}>
+            <form.Field name="terms" validators={{ onSubmit: ({ value }) => termsProblem(value, storedDate) }}>
               {(field) => (
-                <PurchaseFields field={field} chargeDay={chargeDay} totalCents={parseEuros(values.amount)} saveError={error} busy={busy} onEdited={clearError} />
+                <PurchaseFields
+                  field={field} chargeDay={chargeDay} totalCents={parseEuros(values.amount)}
+                  saveError={error} busy={busy} onEdited={clearError} storedDate={storedDate}
+                />
               )}
             </form.Field>
           );

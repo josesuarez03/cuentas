@@ -2,8 +2,8 @@
 
 import type { AnyFieldApi } from '@tanstack/react-form';
 import { useEffect, useRef } from 'react';
-import { FUTURE_DATE, isDateError } from '@/features/cards/domain/date-error';
-import { chargeOnFor, describeCharge, MAX_INSTALLMENTS, otherMonthName, splitInstallments } from '@/features/cards/domain/schedule';
+import { FUTURE_DATE, isDateError, MIN_PURCHASE_DATE, OLD_DATE } from '@/features/cards/domain/date-error';
+import { describeCharge, MAX_INSTALLMENTS, otherMonthName, splitInstallments } from '@/features/cards/domain/schedule';
 import type { PurchaseInput } from '@/features/cards/server/purchases';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { ChoiceField } from '@/features/month/components/form-fields';
@@ -31,15 +31,18 @@ export function installmentsOf({ split, count }: PurchaseTerms): number | null {
   return n >= 2 && n <= MAX_INSTALLMENTS ? n : null;
 }
 
-function dateProblem(date: IsoDate): string | undefined {
+/** `stored` es la fecha que ya tiene la compra, que vale aunque sea futura o muy antigua. */
+function dateProblem(date: IsoDate, stored?: IsoDate): string | undefined {
   if (!date) return 'Elige la fecha de la compra.';
+  if (date === stored) return undefined;
+  if (date < MIN_PURCHASE_DATE) return OLD_DATE;
   return date > todayIso() ? FUTURE_DATE : undefined;
 }
 
 type TermsProblem = { date?: string; count?: string };
 
-export function termsProblem(terms: PurchaseTerms): TermsProblem | undefined {
-  const date = dateProblem(terms.purchaseDate);
+export function termsProblem(terms: PurchaseTerms, storedDate?: IsoDate): TermsProblem | undefined {
+  const date = dateProblem(terms.purchaseDate, storedDate);
   const count = installmentsOf(terms) === null ? `Escribe entre 2 y ${MAX_INSTALLMENTS} cuotas.` : undefined;
   return date || count ? { date, count } : undefined;
 }
@@ -70,7 +73,7 @@ function describeInstallments(totalCents: number, count: number): string {
 }
 
 /** Fecha, forma de pago y resultado de una compra con tarjeta. El campo guarda un `PurchaseTerms`. */
-export function PurchaseFields({ field, chargeDay, totalCents, saveError, busy, onEdited, movedFrom, onShown }: {
+export function PurchaseFields({ field, chargeDay, totalCents, saveError, busy, onEdited, storedDate, movedFrom, onShown }: {
   field: AnyFieldApi;
   chargeDay: number;
   /** `null` mientras no se entienda el importe. */
@@ -79,6 +82,8 @@ export function PurchaseFields({ field, chargeDay, totalCents, saveError, busy, 
   busy: boolean;
   /** Al cambiar algo, el error del servidor ya no vale. */
   onEdited: () => void;
+  /** Fecha guardada de la compra, si sigue en la misma tarjeta. */
+  storedDate?: IsoDate;
   /** Mes del que saldría la partida, para avisar si pasa a otro. */
   movedFrom?: string;
   /** Dice si hay una tarjeta elegida, para la descripción de la hoja. Debe ser estable. */
@@ -105,7 +110,9 @@ export function PurchaseFields({ field, chargeDay, totalCents, saveError, busy, 
     field.handleChange({ ...terms, ...patch });
     onEdited();
   };
-  const otherMonth = movedFrom && !dateProblem(terms.purchaseDate)
+  const today = todayIso();
+  const validDate = !dateProblem(terms.purchaseDate, storedDate);
+  const otherMonth = movedFrom && validDate
     ? otherMonthName({ purchaseDate: terms.purchaseDate, installments: count ?? 1, chargeDay }, movedFrom)
     : null;
 
@@ -118,7 +125,8 @@ export function PurchaseFields({ field, chargeDay, totalCents, saveError, busy, 
           id="purchase-date"
           type="date"
           className="min-h-11"
-          max={todayIso()}
+          min={storedDate && storedDate < MIN_PURCHASE_DATE ? storedDate : MIN_PURCHASE_DATE}
+          max={storedDate && storedDate > today ? storedDate : today}
           value={terms.purchaseDate}
           onChange={(e) => change({ purchaseDate: e.target.value })}
           aria-invalid={Boolean(dateError)}
@@ -152,7 +160,7 @@ export function PurchaseFields({ field, chargeDay, totalCents, saveError, busy, 
       )}
 
       <div aria-live="polite" className="flex flex-col gap-0.5 text-[13px] text-ink-muted tabular-nums empty:hidden">
-        {!dateProblem(terms.purchaseDate) && <p>{describeCharge(chargeOnFor(terms.purchaseDate, chargeDay))}</p>}
+        {validDate && <p>{describeCharge(terms.purchaseDate, chargeDay)}</p>}
         {terms.split && count !== null && totalCents !== null && totalCents > 0 && <p>{describeInstallments(totalCents, count)}</p>}
         {otherMonth && <p className="text-aviso">{`Pasará a ${otherMonth}`}</p>}
       </div>

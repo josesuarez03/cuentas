@@ -50,7 +50,7 @@ const catalog: Catalog = {
 };
 const single: PurchaseDetail = {
   id: 'p1', accountId: 'visa', categoryId: 'ropa', categoryName: 'Ropa', name: 'Zapatillas', purchaseDate: '2027-01-10',
-  totalCents: 6000, installmentsTotal: 1, charged: false, hasClosed: false,
+  totalCents: 6000, installmentsTotal: 1, charged: false, hasClosed: false, debtIncluded: false,
   installments: [{ id: 'i1', number: 1, amountCents: 6000, editable: true }],
 };
 const inThree: PurchaseDetail = {
@@ -127,8 +127,41 @@ describe('PurchaseSheet sin cobros', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
   });
 
-  it('si viene de un pago desglosado, el rechazo sale en la hoja y se conserva lo escrito', async () => {
-    const error = 'Esta compra viene de un pago desglosado y no puede cambiar de cuenta.';
+  it.each([['pago completo', single], ['a cuotas', inThree]])('si viene de un pago desglosado (%s), solo ofrece su tarjeta y dice por qué', async (_, purchase) => {
+    await show({ ...purchase, debtIncluded: true });
+    expect(screen.getByText('Esta compra viene de un pago desglosado y no puede cambiar de cuenta.')).toBeTruthy();
+    await open('Cuenta');
+    expect(labels('option')).toEqual(['Visa']);
+  });
+
+  it('con la fecha futura que ya tenía se guardan el total y las cuotas; otra futura no', async () => {
+    await show({ ...inThree, debtIncluded: true, purchaseDate: '2027-02-05' });
+    const date = screen.getByLabelText('Fecha de la compra') as HTMLInputElement;
+    expect(date.max).toBe('2027-02-05');
+    expect(screen.getByText('Se cobra el 5 mar · cuenta en Marzo')).toBeTruthy();
+    fireEvent.change(date, { target: { value: '2027-02-04' } });
+    await press('Guardar');
+    expect(screen.getByRole('alert').textContent).toBe('La fecha no puede ser futura.');
+    fireEvent.change(date, { target: { value: '2027-02-05' } });
+    await retype('Importe total (€)', '80');
+    await retype('Número de cuotas', '4');
+    await press('Guardar');
+    await waitFor(() => expect(updatePurchaseAction).toHaveBeenCalledExactlyOnceWith(
+      'p1', { ...input, purchaseDate: '2027-02-05', totalCents: 8000, installments: 4 },
+    ));
+  });
+
+  it('esa fecha futura no vale con otra tarjeta', async () => {
+    await show({ ...inThree, purchaseDate: '2027-02-05' });
+    await choose('Cuenta', 'Amex');
+    expect((screen.getByLabelText('Fecha de la compra') as HTMLInputElement).max).toBe('2027-01-10');
+    await press('Guardar');
+    expect(screen.getByRole('alert').textContent).toBe('La fecha no puede ser futura.');
+    expect(updatePurchaseAction).not.toHaveBeenCalled();
+  });
+
+  it('un rechazo al cambiar de cuenta sale en la hoja y se conserva lo escrito', async () => {
+    const error = 'Solo un pago completo sin cobrar se puede pasar a gasto puntual.';
     vi.mocked(convertPurchaseToEntryAction).mockResolvedValue({ ok: false, error });
     const onDone = await show(single);
     await retype('Nombre', 'Botas');

@@ -6,7 +6,7 @@ import { addOneOffEntry, assertAmount, NotFoundError } from '@/features/month/se
 import { lockUser } from '@/features/month/server/months';
 import { assertRefs } from '@/features/settings/server/templates';
 import { addMonths, currentYearMonth, type YearMonth } from '@/lib/year-month';
-import { chargeIn, PARTS_EXCEED } from '../domain/schedule';
+import { chargeIn, FROM_SPLIT_PLAN, PARTS_EXCEED } from '../domain/schedule';
 import {
   cardChargeDays, createPurchase, deletePurchase, findPurchase, isCharged, materializeInstallments, type PurchaseInput,
 } from './purchases';
@@ -41,8 +41,7 @@ export async function convertPurchaseToEntry(
       throw new RangeError('Solo un pago completo sin cobrar se puede pasar a gasto puntual.');
     }
     if (purchase.debtIncluded) {
-      // El saldo guardado de la tarjeta ya incluye su deuda: como gasto de otra cuenta se restaría dos veces.
-      throw new RangeError('Esta compra viene de un pago desglosado y no puede cambiar de cuenta.');
+      throw new RangeError(FROM_SPLIT_PLAN);
     }
     await assertRefs(tx, userId, 'expense', patch.categoryId, patch.accountId);
     await addOneOffEntry(tx, userId, { ...patch, yearMonth: currentYearMonth(now), kind: 'expense' });

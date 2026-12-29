@@ -68,12 +68,15 @@ describe('EntryForm: compra con tarjeta', () => {
     await choose('Cuenta', 'Tarjeta BBVA');
     expect(date()!.value).toBe('2027-01-10');
     expect(date()!.max).toBe('2027-01-10');
+    expect(date()!.min).toBe('2016-01-01');
     expect(screen.getAllByRole('radio').map((r) => [r.textContent, r.getAttribute('aria-checked')])).toEqual([
       ['Pago completo', 'true'], ['Fraccionar', 'false'],
     ]);
     expect(text()).toContain('Se cobra el 5 feb · cuenta en Febrero');
     fireEvent.change(date()!, { target: { value: '2027-01-04' } });
     expect(text()).toContain('Se cobra el 5 ene · cuenta en Enero');
+    fireEvent.change(date()!, { target: { value: '2026-01-04' } });
+    expect(text()).toContain('Se cobra el 5 ene 2026 · cuenta en Enero');
     await choose('Cuenta', 'BBVA');
     expect(date()).toBeNull();
     expect(text()).not.toContain('Se cobra');
@@ -150,7 +153,7 @@ describe('EntryForm: compra con tarjeta', () => {
     await waitFor(() => expect(addOneOffEntryAction).toHaveBeenCalledOnce());
   });
 
-  it.each([['2027-01-11', 'La fecha no puede ser futura.'], ['', 'Elige la fecha de la compra.']])('fecha «%s»: «%s»', async (value, message) => {
+  it.each([['2027-01-11', 'La fecha no puede ser futura.'], ['0202-01-10', 'La fecha es demasiado antigua.'], ['', 'Elige la fecha de la compra.']])('fecha «%s»: «%s»', async (value, message) => {
     show();
     await fill();
     fireEvent.change(date()!, { target: { value } });
