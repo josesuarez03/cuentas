@@ -156,9 +156,41 @@ describe('UpdateBalanceSheet', () => {
     render(<UpdateBalanceSheet account={checking} open onOpenChange={vi.fn()} onSave={vi.fn()} />);
     expect(overdraft().disabled).toBe(true);
   });
-  it('mientras guarda, el interruptor y el botón están desactivados', () => {
-    render(<UpdateBalanceSheet account={checking} open saving onOpenChange={vi.fn()} onSave={vi.fn()} />);
+  it('mientras guarda esta cuenta, todo está desactivado y el botón lo dice', () => {
+    render(<UpdateBalanceSheet account={checking} open savingId="p" onOpenChange={vi.fn()} onSave={vi.fn()} />);
     expect(overdraft().disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Guardando…' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('mientras guarda otra cuenta, todo está desactivado sin decir «Guardando…»', () => {
+    render(<UpdateBalanceSheet account={checking} open savingId="t" onOpenChange={vi.fn()} onSave={vi.fn()} />);
+    expect(overdraft().disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Actualizar saldo' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('Guardando…')).toBeNull();
+  });
+  it('tarjeta a favor: precarga «0,00» y aceptarlo no crea deuda', async () => {
+    const onSave = vi.fn();
+    render(<UpdateBalanceSheet account={{ ...card, estimatedCents: 2000 }} open onOpenChange={vi.fn()} onSave={onSave} />);
+    expect((screen.getByLabelText('Lo que debes (€)') as HTMLInputElement).value).toBe('0,00');
+    await save();
+    expect(onSave).toHaveBeenCalledWith(0);
+  });
+  it('en descubierto avisa del importe negativo que se guardará', async () => {
+    render(<UpdateBalanceSheet account={{ ...checking, estimatedCents: -5000 }} open onOpenChange={vi.fn()} onSave={vi.fn()} />);
+    const note = screen.getByText(/^Se guardará/);
+    const text = () => note.textContent!.replace(/\u00a0/g, ' ');
+    expect(note.getAttribute('aria-live')).toBe('polite');
+    expect(text()).toBe('Se guardará \u221250,00 €');
+    const input = screen.getByLabelText('Saldo de hoy (€)');
+    await userEvent.click(input);
+    await userEvent.keyboard('1250');
+    expect(text()).toBe('Se guardará \u22121.250,00 €');
+    await userEvent.click(overdraft());
+    expect(text()).toBe('');
+    await userEvent.click(overdraft());
+    for (const value of ['0', 'abc']) {
+      await userEvent.clear(input);
+      await userEvent.type(input, value);
+      expect(text()).toBe('');
+    }
   });
 });

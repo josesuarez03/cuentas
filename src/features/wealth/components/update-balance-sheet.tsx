@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { AccountBalance } from '@/features/wealth/domain/types';
-import { formatAmountInput, parseEuros } from '@/lib/money';
+import { formatAmountInput, formatEuros, parseEuros } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { AmountInput } from '@/shared/components/amount-input';
 import { Button } from '@/shared/components/ui/button';
@@ -14,18 +14,21 @@ import { useOnline } from '@/shared/hooks/use-online';
 
 const LEADING_MINUS = /^\s*[-\u2212]\s*/;
 
-function BalanceForm({ account, saving, onSave, onDone }: {
+function BalanceForm({ account, savingId, onSave, onDone }: {
   account: AccountBalance;
-  saving: boolean;
+  savingId: string | null;
   onSave: (balanceCents: number) => void;
   onDone: () => void;
 }) {
   const online = useOnline();
   const isCard = account.type === 'credit_card';
   const initialCents = account.estimatedCents ?? account.realCents ?? 0;
-  const [value, setValue] = useState(() => formatAmountInput(Math.abs(initialCents)));
+  // Una tarjeta a favor no debe nada.
+  const [value, setValue] = useState(() => formatAmountInput(isCard ? Math.max(0, -initialCents) : Math.abs(initialCents)));
   const [overdraft, setOverdraft] = useState(!isCard && initialCents < 0);
   const [error, setError] = useState<string | null>(null);
+  const cents = parseEuros(value);
+  const disabled = !online || savingId !== null;
 
   function change(text: string) {
     // El signo lo lleva el interruptor: un − escrito o pegado lo activa.
@@ -36,7 +39,6 @@ function BalanceForm({ account, saving, onSave, onDone }: {
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const cents = parseEuros(value);
     if (cents === null) {
       setError('Escribe un importe, por ejemplo 1.250,00.');
       return;
@@ -60,22 +62,29 @@ function BalanceForm({ account, saving, onSave, onDone }: {
         {error && <p role="alert" className="text-[13px] text-alerta">{error}</p>}
       </div>
       {!isCard && (
-        <Label htmlFor="balance-overdraft" className="flex min-h-11 items-center justify-between gap-3 text-[15px] font-normal">
-          En descubierto
-          <Switch id="balance-overdraft" checked={overdraft} disabled={!online || saving} onCheckedChange={setOverdraft} />
-        </Label>
+        <div>
+          <Label htmlFor="balance-overdraft" className="flex min-h-11 items-center justify-between gap-3 text-[15px] font-normal">
+            En descubierto
+            <Switch id="balance-overdraft" checked={overdraft} disabled={disabled} onCheckedChange={setOverdraft} />
+          </Label>
+          {/* Siempre en la página: así el lector de pantalla anuncia los cambios. */}
+          <p aria-live="polite" className="text-[13px] text-ink-muted tabular-nums">
+            {overdraft && cents !== null && cents > 0 && `Se guardará ${formatEuros(-cents)}`}
+          </p>
+        </div>
       )}
-      <Button type="submit" className="min-h-12 text-base" disabled={!online || saving}>
-        {saving ? 'Guardando…' : 'Actualizar saldo'}
+      <Button type="submit" className="min-h-12 text-base" disabled={disabled}>
+        {savingId === account.accountId ? 'Guardando…' : 'Actualizar saldo'}
       </Button>
     </form>
   );
 }
 
-export function UpdateBalanceSheet({ account, open, saving = false, onOpenChange, onSave }: {
+export function UpdateBalanceSheet({ account, open, savingId = null, onOpenChange, onSave }: {
   account: AccountBalance | null;
   open: boolean;
-  saving?: boolean;
+  /** Cuenta cuyo saldo se está guardando. */
+  savingId?: string | null;
   onOpenChange: (open: boolean) => void;
   onSave: (balanceCents: number) => void;
 }) {
@@ -90,7 +99,7 @@ export function UpdateBalanceSheet({ account, open, saving = false, onOpenChange
           <SheetTitle>Actualizar saldo</SheetTitle>
           <SheetDescription>{account?.name}</SheetDescription>
         </SheetHeader>
-        {account && <BalanceForm key={account.accountId} account={account} saving={saving} onSave={onSave} onDone={() => onOpenChange(false)} />}
+        {account && <BalanceForm key={account.accountId} account={account} savingId={savingId} onSave={onSave} onDone={() => onOpenChange(false)} />}
       </SheetContent>
     </Sheet>
   );

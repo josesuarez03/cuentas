@@ -85,7 +85,7 @@ export function WealthScreen() {
             account={selected}
             open={open}
             onOpenChange={setOpen}
-            saving={addSnapshot.isPending}
+            savingId={addSnapshot.isPending ? addSnapshot.variables.accountId : null}
             onSave={(c) => { if (selected) addSnapshot.mutate({ accountId: selected.accountId, balanceCents: c }); }}
           />
         </>
