@@ -46,6 +46,19 @@ describe('completeOnboarding', () => {
     expect(Object.fromEntries(days.map((a) => [a.type, a.chargeDay]))).toEqual({ checking: null, investment: null, credit_card: 5 });
   });
 
+  it('marca las nóminas como ya pasadas al mes que abren, sin tocar los demás ajustes', async () => {
+    await db.insert(s.userSettings).values({ userId: 'u1', holidayRegion: 'ES-CT', emailNotifications: false });
+    const now = new Date('2027-01-10T10:00:00Z');
+    await completeOnboarding(db, 'u1', input, '2027-01', now);
+    expect(await db.select().from(s.userSettings))
+      .toMatchObject([{ holidayRegion: 'ES-CT', emailNotifications: false, payrollMovedAt: now }]);
+  });
+
+  it('las marca también si aún no tenía ajustes', async () => {
+    await completeOnboarding(db, 'u1', input, '2027-01');
+    expect((await db.select().from(s.userSettings))[0]?.payrollMovedAt).toBeInstanceOf(Date);
+  });
+
   it('no se ejecuta dos veces', async () => {
     await completeOnboarding(db, 'u1', input, '2026-10');
     await expect(completeOnboarding(db, 'u1', input, '2026-10')).rejects.toThrow('Ya tienes cuentas; cambia lo que quieras en Ajustes.');

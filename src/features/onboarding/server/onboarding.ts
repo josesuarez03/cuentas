@@ -56,5 +56,9 @@ export async function completeOnboarding(db: Db, userId: string, input: Onboardi
         frequency: 'monthly' as const, startMonth: ym,
       })));
     }
+
+    // Sus nóminas ya se guardan en el mes que abren: `move-payroll` no debe moverlas.
+    await tx.insert(s.userSettings).values({ userId, payrollMovedAt: now })
+      .onConflictDoUpdate({ target: s.userSettings.userId, set: { payrollMovedAt: now } });
   });
 }

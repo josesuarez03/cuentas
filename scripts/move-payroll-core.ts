@@ -7,7 +7,23 @@ import { ensureMonth, insertRecurringInOpenMonths, lockUser } from '../src/featu
 import { formatEuros } from '../src/lib/money';
 import { addMonths, CYCLE_START_DAY, formatMonthName, type YearMonth } from '../src/lib/year-month';
 
+/** El primer mes que va del 28 al 27: solo mientras es el actual se sabe que lo anterior se guardó con la regla antigua. */
+export const FIRST_NEW_MONTH: YearMonth = '2027-01';
+
+export class WrongMonthError extends Error {}
+
+function assertFirstNewMonth(current: YearMonth) {
+  if (current === FIRST_NEW_MONTH) return;
+  throw new WrongMonthError(
+    `Este script solo vale mientras el mes actual es ${formatMonthName(FIRST_NEW_MONTH)}: después movería nóminas que ya están bien.`,
+  );
+}
+
 export interface MoveOptions { apply: boolean; current: YearMonth }
+
+export type Effect =
+  | { kind: 'creates'; ym: YearMonth }
+  | { kind: 'replaces' | 'removes' | 'adds'; ym: YearMonth; amountCents: number };
 
 export interface PayrollMoves {
   item: string;
@@ -16,7 +32,11 @@ export interface PayrollMoves {
   problem: string | null;
   /** Solo en los no mensuales: la plantilla también adelanta un mes. */
   shiftsTemplate?: true;
+  /** Lo que cambia además de los movimientos; falta si no hay nada o si algún problema impide aplicar. */
+  effects?: Effect[];
 }
+
+const CONFIRMED = 'ya tiene esta nómina confirmada.';
 
 type Item = typeof s.recurringItems.$inferSelect;
 
@@ -68,7 +88,7 @@ function planOf({ item, entries }: Payroll, months: ReadonlySet<YearMonth>, curr
     && (shiftsTemplate || old.some((o) => addMonths(o.ym, 1) === e.ym)));
   const orphan = old.find((e) => addMonths(e.ym, 1) !== current && !months.has(addMonths(e.ym, 1)));
   let problem: string | null = null;
-  if (taken) problem = `${formatMonthName(taken.ym)} ya tiene esta nómina confirmada.`;
+  if (taken) problem = `${formatMonthName(taken.ym)} ${CONFIRMED}`;
   else if (orphan) problem = `Falta ${formatMonthName(addMonths(orphan.ym, 1))}: no se puede mover la nómina de ${formatMonthName(orphan.ym)}.`;
 
   const result: PayrollMoves = {
@@ -80,18 +100,28 @@ function planOf({ item, entries }: Payroll, months: ReadonlySet<YearMonth>, curr
   return { item, old, later: entries.filter((e) => e.ym >= current), result };
 }
 
-async function applyPlans(tx: Db, userId: string, plans: ReturnType<typeof planOf>[], current: YearMonth) {
+/** Hace los cambios y anota en cada resultado lo que cambia además de los movimientos. */
+async function applyPlans(tx: Db, userId: string, plans: ReturnType<typeof planOf>[], current: YearMonth, currentExists: boolean) {
   // Antes de crear `current`, para que se genere ya con las plantillas nuevas.
   for (const { item } of plans) {
     const { startMonth, anchorMonth } = shifted(item);
-    await tx.update(s.recurringItems).set({ startMonth, anchorMonth }).where(eq(s.recurringItems.id, item.id));
+    await tx.update(s.recurringItems).set({ startMonth, anchorMonth })
+      .where(and(eq(s.recurringItems.id, item.id), eq(s.recurringItems.userId, userId)));
   }
-  if (plans.some((p) => p.old.some((e) => addMonths(e.ym, 1) === current))) await ensureMonth(tx, userId, current);
+  const intoCurrent = (p: (typeof plans)[number]) => p.old.some((e) => addMonths(e.ym, 1) === current);
+  const creator = currentExists ? undefined : plans.find(intoCurrent);
+  if (creator) await ensureMonth(tx, userId, current);
 
   const rows = await tx.select({ id: s.months.id, ym: s.months.yearMonth }).from(s.months).where(eq(s.months.userId, userId));
   const monthIds = new Map(rows.map((m) => [m.ym, m.id]));
+  const inOwnMonth = inArray(s.entries.monthId, rows.map((m) => m.id));
 
-  for (const { item, old, later } of plans) {
+  for (const plan of plans) {
+    const { item, old, later, result } = plan;
+    const effects: Effect[] = plan === creator ? [{ kind: 'creates', ym: current }] : [];
+    const replaced = intoCurrent(plan) ? later.find((e) => e.ym === current) : undefined;
+    if (replaced) effects.push({ kind: 'replaces', ym: current, amountCents: replaced.amountCents });
+
     // Del más reciente al más antiguo: cada destino ha quedado libre en el paso anterior.
     for (const entry of old) {
       const to = addMonths(entry.ym, 1);
@@ -99,62 +129,118 @@ async function applyPlans(tx: Db, userId: string, plans: ReturnType<typeof planO
       if (to === current) {
         await tx.delete(s.entries).where(and(eq(s.entries.monthId, monthId), eq(s.entries.recurringItemId, item.id), notConfirmed));
       }
-      await tx.update(s.entries).set({ monthId }).where(eq(s.entries.id, entry.id));
+      await tx.update(s.entries).set({ monthId }).where(and(eq(s.entries.id, entry.id), inOwnMonth));
     }
-    if (item.frequency === 'monthly') continue;
-
-    // Las pendientes generadas con la plantilla sin adelantar ya no tocan en su mes.
-    const stale = later.filter((e) => {
-      const { occurs, installmentNumber } = occursIn({ ...shifted(item), active: true }, e.ym);
-      return !occurs || installmentNumber !== e.installmentNumber;
-    });
-    if (stale.length > 0) await tx.delete(s.entries).where(and(inArray(s.entries.id, stale.map((e) => e.id)), notConfirmed));
-    await insertRecurringInOpenMonths(tx, userId, item.id, current);
+    if (item.frequency !== 'monthly') {
+      effects.push(...await rebuildLater(tx, userId, item, later.filter((e) => e !== replaced), [...old, ...later], current));
+    }
+    if (effects.length > 0) result.effects = effects;
   }
+}
+
+/** Desde `current`, deja las pendientes de una no mensual como tocan con la plantilla ya adelantada. */
+async function rebuildLater(
+  tx: Db, userId: string, item: Item, later: Payroll['entries'], known: Payroll['entries'], current: YearMonth,
+): Promise<Effect[]> {
+  const stale = later.filter((e) => {
+    const { occurs, installmentNumber } = occursIn({ ...shifted(item), active: true }, e.ym);
+    return !occurs || installmentNumber !== e.installmentNumber;
+  });
+  if (stale.length > 0) {
+    const ownMonths = tx.select({ id: s.months.id }).from(s.months).where(eq(s.months.userId, userId));
+    await tx.delete(s.entries)
+      .where(and(inArray(s.entries.id, stale.map((e) => e.id)), inArray(s.entries.monthId, ownMonths), notConfirmed));
+  }
+  await insertRecurringInOpenMonths(tx, userId, item.id, current);
+  const now = await tx.select({ id: s.entries.id, ym: s.months.yearMonth, amountCents: s.entries.amountCents })
+    .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .where(and(eq(s.months.userId, userId), eq(s.entries.recurringItemId, item.id), gte(s.months.yearMonth, current)))
+    .orderBy(asc(s.months.yearMonth));
+  const added = now.filter((e) => !known.some((k) => k.id === e.id));
+  return [
+    ...stale.map((e) => ({ kind: 'removes' as const, ym: e.ym, amountCents: e.amountCents })),
+    ...added.map((e) => ({ kind: 'adds' as const, ym: e.ym, amountCents: e.amountCents })),
+  ];
+}
+
+/** Deshace la transacción de la prueba con el resultado ya calculado. */
+class PreviewRollback extends Error {
+  constructor(readonly results: PayrollMoves[]) { super('Prueba'); }
 }
 
 /**
  * Pasa al mes que abren los cobros de día 28 o posterior guardados por meses naturales (spec 4.2).
  * Es todo o nada por usuario, y `payrollMovedAt` impide que se repita.
+ * Sin `apply` hace lo mismo y deshace la transacción: así enseña exactamente lo que luego pasará.
  */
 export async function movePayroll(db: Db, userId: string, { apply, current }: MoveOptions): Promise<PayrollMoves[]> {
-  return db.transaction(async (tx) => {
-    await lockUser(tx, userId);
-    const [settings] = await tx.select({ movedAt: s.userSettings.payrollMovedAt }).from(s.userSettings)
-      .where(eq(s.userSettings.userId, userId));
-    if (settings?.movedAt) return [];
+  assertFirstNewMonth(current);
+  try {
+    return await db.transaction(async (tx) => {
+      await lockUser(tx, userId);
+      const [settings] = await tx.select({ movedAt: s.userSettings.payrollMovedAt }).from(s.userSettings)
+        .where(eq(s.userSettings.userId, userId));
+      if (settings?.movedAt) return [];
 
-    const months = await tx.select({ ym: s.months.yearMonth }).from(s.months).where(eq(s.months.userId, userId));
-    const known = new Set(months.map((m) => m.ym));
-    const plans = (await loadPayrolls(tx, userId)).map((p) => planOf(p, known, current));
-    const results = plans.map((p) => p.result).filter((r) => r.moves.length > 0 || r.problem !== null || r.shiftsTemplate);
-    if (!apply || results.some((r) => r.problem !== null)) return results;
+      const months = await tx.select({ ym: s.months.yearMonth }).from(s.months).where(eq(s.months.userId, userId));
+      const known = new Set(months.map((m) => m.ym));
+      const plans = (await loadPayrolls(tx, userId)).map((p) => planOf(p, known, current));
+      const results = plans.map((p) => p.result).filter((r) => r.moves.length > 0 || r.problem !== null || r.shiftsTemplate);
+      if (results.some((r) => r.problem !== null)) return results;
 
-    await applyPlans(tx, userId, plans, current);
-    const payrollMovedAt = new Date();
-    await tx.insert(s.userSettings).values({ userId, payrollMovedAt })
-      .onConflictDoUpdate({ target: s.userSettings.userId, set: { payrollMovedAt } });
-    return results;
-  });
+      await applyPlans(tx, userId, plans, current, known.has(current));
+      if (!apply) throw new PreviewRollback(results);
+      const payrollMovedAt = new Date();
+      await tx.insert(s.userSettings).values({ userId, payrollMovedAt })
+        .onConflictDoUpdate({ target: s.userSettings.userId, set: { payrollMovedAt } });
+      return results;
+    });
+  } catch (error) {
+    if (error instanceof PreviewRollback) return error.results;
+    throw error;
+  }
+}
+
+function effectLine(effect: Effect): string {
+  const month = formatMonthName(effect.ym);
+  if (effect.kind === 'creates') return `Se crea ${month}.`;
+  const amount = formatEuros(effect.amountCents, { sign: true });
+  switch (effect.kind) {
+    case 'replaces': return `Sustituye la pendiente de ${month}: ${amount}`;
+    case 'removes': return `Se quita la pendiente de ${month}: ${amount}`;
+    case 'adds': return `Se añade una pendiente en ${month}: ${amount}`;
+  }
 }
 
 /** Recorre los usuarios y enseña meses e importes; a los usuarios los numera, sin email ni id. */
 export async function runMovePayroll(db: Db, opts: MoveOptions, print: (line: string) => void): Promise<void> {
+  assertFirstNewMonth(opts.current);
   print(opts.apply ? 'Aplicando los cambios.' : 'Modo de prueba: no se cambia nada. Para aplicarlo: pnpm move-payroll --apply');
   const users = await db.select({ id: s.user.id }).from(s.user).orderBy(asc(s.user.createdAt), asc(s.user.id));
   for (const [i, { id }] of users.entries()) {
     print(`Usuario ${i + 1}`);
     const results = await movePayroll(db, id, opts);
-    for (const { item, moves, problem, shiftsTemplate } of results) {
+    for (const { item, moves, problem, shiftsTemplate, effects = [] } of results) {
       print(`  ${item}`);
       for (const m of moves) {
         print(`    ${formatMonthName(m.from)} → ${formatMonthName(m.to)}: ${formatEuros(m.amountCents, { sign: true })}`);
       }
+      for (const effect of effects) print(`    ${effectLine(effect)}`);
       if (shiftsTemplate) print('    No es mensual: su plantilla también pasa al mes siguiente.');
       if (problem) print(`    Problema: ${problem}`);
+      if (problem?.endsWith(CONFIRMED)) {
+        print('    Para arreglarlo: elimina en la app la que sobre y vuelve a ejecutarlo. Si su mes está cerrado, reábrelo antes.');
+      }
     }
     if (results.length === 0) print('  Nada que mover.');
     else if (results.some((r) => r.problem !== null)) print('  Con algún problema no se cambia nada de este usuario.');
     else if (opts.apply) print('  Hecho.');
   }
+}
+
+/** El mensaje de Drizzle lleva la consulta y sus datos, y el de conexión puede llevar el servidor: solo el código. */
+export function failureMessage(error: unknown): string {
+  if (error instanceof WrongMonthError) return error.message;
+  const { code, cause } = (error ?? {}) as { code?: string; cause?: { code?: string } };
+  return `No se ha podido terminar (error ${cause?.code ?? code ?? 'desconocido'}). Vuelve a ejecutarlo sin --apply para ver qué queda por mover.`;
 }
