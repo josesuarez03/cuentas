@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
@@ -6,10 +6,11 @@ import { deleteEntry, updateEntry } from '@/features/month/server/edit-entries';
 import { addOneOffEntry, ClosedMonthError, NotFoundError } from '@/features/month/server/entries';
 import { lendMoney } from '@/features/month/server/loans';
 import { ensureMonth } from '@/features/month/server/months';
+import { addBalanceSnapshot, getWealth } from '@/features/wealth/server/wealth';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
 import { convertEntryToPurchase, convertPurchaseToEntry, splitPlanIntoPurchases, type SplitPlanInput } from './convert';
-import { createPurchase, type PurchaseInput } from './purchases';
+import { createPurchase, getPurchase, updatePurchase, type PurchaseInput } from './purchases';
 
 const now = new Date('2027-01-10T12:00:00Z');
 
@@ -179,7 +180,7 @@ describe('splitPlanIntoPurchases', () => {
       ['Móvil', f.categories.piso], ['Silla', f.categories.suscripciones], ['Sin desglosar', f.categories.tarjeta],
     ]);
     for (const p of saved) {
-      expect(p).toMatchObject({ accountId: f.accounts.tarjeta, purchaseDate: '2026-12-05', installmentsTotal: 3, debtIncluded: true });
+      expect(p).toMatchObject({ accountId: f.accounts.tarjeta, purchaseDate: '2026-11-05', installmentsTotal: 3, debtIncluded: true });
     }
   });
 
@@ -267,5 +268,101 @@ describe('splitPlanIntoPurchases', () => {
     await expect(split(phoneAndChair(), f.accounts.principal)).rejects.toThrow(new RangeError('Elige una tarjeta.'));
     await expect(split([part('Móvil', 5000, f.categories.ingresos)])).rejects.toBeInstanceOf(RangeError);
     await expectUntouched();
+  });
+
+  describe('un plan que empieza este mes, antes del cobro', () => {
+    const jan3 = new Date('2027-01-03T12:00:00Z');
+    const chargeMonths = async (name: string) => (await installmentsOf(name)).map((i) => i.chargeOn.slice(0, 7));
+    let phoneId: string;
+    beforeEach(async () => {
+      const started = await insertPlan({ name: 'Plazos', startMonth: '2027-01' });
+      await db.delete(s.months).where(eq(s.months.userId, f.userId));
+      await ensureMonth(db, f.userId, '2027-01');
+      await splitPlanIntoPurchases(db, f.userId, started, { accountId: f.accounts.tarjeta, parts: [part('Móvil', 5000)] }, '2027-01');
+      phoneId = (await purchases()).find((p) => p.name === 'Móvil')!.id;
+    });
+    const update = async (over: Partial<PurchaseInput>) => {
+      const { accountId, categoryId, name, purchaseDate, totalCents, installmentsTotal } = await getPurchase(db, f.userId, phoneId, jan3);
+      await updatePurchase(db, f.userId, phoneId, {
+        accountId, categoryId, name, purchaseDate, totalCents, installments: installmentsTotal, ...over,
+      }, jan3);
+    };
+
+    it('al cambiar el nombre y el total de una compra, se cobra en los mismos meses', async () => {
+      const before = ['2027-01', '2027-02', '2027-03'];
+      expect(await chargeMonths('Móvil')).toEqual(before);
+      await update({ name: 'Teléfono' });
+      expect(await chargeMonths('Teléfono')).toEqual(before);
+      await update({ totalCents: 18000 });
+      expect(await chargeMonths('Teléfono')).toEqual(before);
+      expect((await named('Teléfono')).map((e) => e.amountCents)).toEqual([6000]);
+    });
+
+    it('aunque se deje en un solo pago, no puede pasar a gasto puntual: su deuda ya está en el saldo', async () => {
+      await update({ installments: 1 });
+      const attempt = convertPurchaseToEntry(db, f.userId, phoneId, {
+        name: 'Móvil', amountCents: 15000, categoryId: f.categories.piso, accountId: f.accounts.principal,
+      }, jan3);
+      await expect(attempt).rejects.toThrow(
+        new RangeError('Esta compra viene de un pago desglosado y no puede cambiar de cuenta.'),
+      );
+      expect((await purchases()).some((p) => p.id === phoneId)).toBe(true);
+      expect((await named('Móvil')).map((e) => e.accountId)).toEqual([f.accounts.tarjeta]);
+    });
+  });
+
+  it.each([
+    ['actual', '2027-01', [true, true, false]],
+    ['preparado', '2027-02', [true, false, true]],
+  ])('con el mes %s cerrado, ese conserva su partida y su cuota se da por pagada', async (_, closed, assumedPaid) => {
+    await ensureMonth(db, f.userId, '2027-02');
+    await db.update(s.months).set({ status: 'closed' }).where(eq(s.months.yearMonth, closed));
+    const before = await planEntry(closed);
+    await split();
+    const number = closed === '2027-01' ? 2 : 3;
+    expect(await inMonth(closed)).toEqual([['Tarjeta', number, 8966]]);
+    expect(await planEntry(closed)).toBe(before);
+    const other = closed === '2027-01' ? '2027-02' : '2027-01';
+    expect(await inMonth(other)).toEqual([['Móvil', 5 - number, 5000], ['Silla', 5 - number, 2000], ['Sin desglosar', 5 - number, 1966]]);
+    for (const name of ['Móvil', 'Silla', 'Sin desglosar']) {
+      expect((await installmentsOf(name)).map((i) => i.assumedPaid)).toEqual(assumedPaid);
+    }
+  });
+
+  describe('en Patrimonio', () => {
+    /** Solo el plan: diciembre se pagó antes de cualquier saldo y la partida de enero es del 28 de diciembre. */
+    const setUp = async (balanceDate: string) => {
+      await db.delete(s.entries).where(or(isNull(s.entries.recurringItemId), ne(s.entries.recurringItemId, planId)));
+      await db.update(s.entries).set({ createdAt: new Date('2026-12-01T12:00:00Z') });
+      await db.update(s.entries).set({ createdAt: new Date('2026-12-28T12:00:00Z') }).where(eq(s.entries.id, await planEntry('2027-01')));
+      await addBalanceSnapshot(db, f.userId, f.accounts.principal, 100000, new Date(balanceDate));
+      // Las cuotas de enero y febrero.
+      await addBalanceSnapshot(db, f.userId, f.accounts.tarjeta, -17932, new Date(balanceDate));
+    };
+    /** [cuenta que paga, tarjeta, total] */
+    const wealthOn = async (day: string) => {
+      const { accounts, totalCents } = await getWealth(db, f.userId, new Date(`${day}T12:00:00Z`));
+      const of = (id: string) => accounts.find((a) => a.accountId === id)!.estimatedCents;
+      return [of(f.accounts.principal), of(f.accounts.tarjeta), totalCents];
+    };
+
+    it('con la cuota de enero anterior al saldo guardado, el total no cambia', async () => {
+      await setUp('2027-01-01T12:00:00Z');
+      expect(await wealthOn('2027-01-03')).toEqual([100000, -17932, 82068]);
+      expect(await wealthOn('2027-01-10')).toEqual([100000, -17932, 82068]);
+      await split();
+      expect(await wealthOn('2027-01-03')).toEqual([100000, -17932, 82068]);
+      // El día 5 el recibo pasa de una cuenta a otra.
+      expect(await wealthOn('2027-01-10')).toEqual([91034, -8966, 82068]);
+    });
+
+    it('con la cuota posterior al saldo, deja de restar dos veces: el recibo reduce la deuda', async () => {
+      await setUp('2026-12-20T12:00:00Z');
+      expect(await wealthOn('2027-01-03')).toEqual([91034, -17932, 73102]);
+      expect(await wealthOn('2027-01-10')).toEqual([91034, -17932, 73102]);
+      await split();
+      expect(await wealthOn('2027-01-03')).toEqual([100000, -17932, 82068]);
+      expect(await wealthOn('2027-01-10')).toEqual([91034, -8966, 82068]);
+    });
   });
 });

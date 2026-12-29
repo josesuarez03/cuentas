@@ -317,4 +317,16 @@ describe('desglosar un pago a plazos', () => {
     show(plan);
     expect(button('Desglosar en compras').disabled).toBe(true);
   });
+
+  it('con cambios sin guardar no se puede abrir y dice por qué', async () => {
+    const help = 'Guarda los cambios antes de desglosar.';
+    show(plan);
+    expect(screen.queryByText(help)).toBeNull();
+    await retype('Nombre', 'Tarjeta nueva');
+    expect(button('Desglosar en compras').disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Desglosar en compras', description: help })).toBeTruthy();
+    await retype('Nombre', 'Tarjeta');
+    expect(button('Desglosar en compras').disabled).toBe(false);
+    expect(screen.queryByText(help)).toBeNull();
+  });
 });

@@ -40,6 +40,10 @@ export async function convertPurchaseToEntry(
     if (purchase.installmentsTotal !== 1 || installments.some((i) => isCharged(i, now))) {
       throw new RangeError('Solo un pago completo sin cobrar se puede pasar a gasto puntual.');
     }
+    if (purchase.debtIncluded) {
+      // El saldo guardado de la tarjeta ya incluye su deuda: como gasto de otra cuenta se restaría dos veces.
+      throw new RangeError('Esta compra viene de un pago desglosado y no puede cambiar de cuenta.');
+    }
     await assertRefs(tx, userId, 'expense', patch.categoryId, patch.accountId);
     await addOneOffEntry(tx, userId, { ...patch, yearMonth: currentYearMonth(now), kind: 'expense' });
     await deletePurchase(tx, userId, purchaseId);
@@ -112,7 +116,8 @@ export async function splitPlanIntoPurchases(
     for (const { name, categoryId, amounts } of purchases) {
       const [purchase] = await tx.insert(s.cardPurchases).values({
         userId, accountId, categoryId, name,
-        purchaseDate: chargeIn(plan.startMonth, chargeDay),
+        // Como si se hubiera comprado un mes antes: con esa fecha, la primera cuota cae en el primer mes del plan.
+        purchaseDate: chargeIn(addMonths(plan.startMonth, -1), chargeDay),
         installmentsTotal: plan.installmentsTotal,
         debtIncluded: true,
       }).returning({ id: s.cardPurchases.id });

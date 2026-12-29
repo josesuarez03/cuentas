@@ -40,13 +40,14 @@ function accountOptions(entry: EntryView, catalog: Catalog) {
     .map((a) => ({ value: a.id, label: a.name }));
 }
 
-function EditEntryForm({ entry, catalog, ym, onSave, onClose, onCardChosen }: {
+function EditEntryForm({ entry, catalog, ym, onSave, onClose, onCardChosen, onSplit }: {
   entry: EntryView;
   catalog: Catalog;
   ym: string;
   onSave: (patch: EntryPatch) => void;
   onClose: () => void;
   onCardChosen: (chosen: boolean) => void;
+  onSplit: () => void;
 }) {
   const online = useOnline();
   const isLoan = entry.origin === 'loan';
@@ -136,6 +137,22 @@ function EditEntryForm({ entry, catalog, ym, onSave, onClose, onCardChosen }: {
           />
         )}
       </form.Subscribe>
+
+      {entry.origin === 'plan' && entry.kind === 'expense' && (
+        <form.Subscribe selector={(state) => !state.isDefaultValue}>
+          {(changed) => (
+            <div className="flex flex-col gap-1.5">
+              <Button
+                type="button" variant="outline" className="min-h-12 text-base" disabled={!online || changed}
+                aria-describedby={changed ? 'split-help' : undefined} onClick={onSplit}
+              >
+                Desglosar en compras
+              </Button>
+              {changed && <p id="split-help" className="text-[13px] text-ink-muted">Guarda los cambios antes de desglosar.</p>}
+            </div>
+          )}
+        </form.Subscribe>
+      )}
     </BusyForm>
   );
 }
@@ -176,12 +193,8 @@ export function EditEntrySheet({ open, entry, catalog, ym, onOpenChange, onSave,
           <EditEntryForm
             key={entry.id} entry={entry} catalog={catalog} ym={ym}
             onSave={onSave} onClose={() => onOpenChange(false)} onCardChosen={setCardChosen}
+            onSplit={() => { if (open) split(true); }}
           />
-        )}
-        {entry.origin === 'plan' && entry.kind === 'expense' && (
-          <Button variant="outline" className="min-h-12 text-base" disabled={!online} onClick={() => { if (open) split(true); }}>
-            Desglosar en compras
-          </Button>
         )}
         {entry.deletable && (
           <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>

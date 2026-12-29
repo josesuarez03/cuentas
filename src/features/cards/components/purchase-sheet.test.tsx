@@ -127,6 +127,18 @@ describe('PurchaseSheet sin cobros', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
   });
 
+  it('si viene de un pago desglosado, el rechazo sale en la hoja y se conserva lo escrito', async () => {
+    const error = 'Esta compra viene de un pago desglosado y no puede cambiar de cuenta.';
+    vi.mocked(convertPurchaseToEntryAction).mockResolvedValue({ ok: false, error });
+    const onDone = await show(single);
+    await retype('Nombre', 'Botas');
+    await choose('Cuenta', 'BBVA');
+    await press('Guardar');
+    expect((await screen.findByRole('alert')).textContent).toBe(error);
+    expect([box('Nombre').value, screen.getByRole('combobox', { name: 'Cuenta' }).textContent]).toEqual(['Botas', 'BBVA']);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('a cuotas solo ofrece tarjetas', async () => {
     await show(inThree);
     await open('Cuenta');
