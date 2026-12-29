@@ -1,5 +1,6 @@
 // Sin zod: esto también lo usan las pantallas.
-export type AuthFailure = { ok: false; error: string; retryAt?: string; reason?: 'no_account' };
+// 'password_saved': la contraseña nueva ya vale y el código está gastado, pero no se ha podido entrar.
+export type AuthFailure = { ok: false; error: string; retryAt?: string; reason?: 'no_account' | 'password_saved' };
 
 export const PASSWORD_MIN = 10;
 export const PASSWORD_MAX = 128;

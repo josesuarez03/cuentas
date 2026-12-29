@@ -26,7 +26,13 @@ function useSecondsUntil(time: number): number {
 }
 
 /** Sin título ni navegación: también se usa dentro de un diálogo en Ajustes. */
-export function CodeStep({ pending, onDone, onChangeEmail }: { pending: PendingCode; onDone: () => void; onChangeEmail?: () => void }) {
+export function CodeStep({ pending, onDone, onPasswordSaved, onChangeEmail }: {
+  pending: PendingCode;
+  onDone: () => void;
+  /** La contraseña nueva ya vale, pero no se ha podido entrar: `error` pide entrar con ella. */
+  onPasswordSaved: (error: string) => void;
+  onChangeEmail?: () => void;
+}) {
   const { mode, email, name } = pending;
   const codeInput = useRef<HTMLInputElement>(null);
   const online = useOnline();
@@ -44,9 +50,10 @@ export function CodeStep({ pending, onDone, onChangeEmail }: { pending: PendingC
     if (!isValidCode(code)) return fail(CODE_ERROR);
     if (!isValidPassword(password)) return fail(PASSWORD_ERROR);
     const result = await run('confirm', () => completeCodeAction({ mode, email, name, code, password }), { hold: true });
-    if (!result?.ok) return;
-    clearPendingCode();
-    onDone();
+    if (!result || (!result.ok && result.reason !== 'password_saved')) return;
+    clearPendingCode(); // el código ya está gastado
+    if (result.ok) onDone();
+    else onPasswordSaved(result.error);
   }
 
   async function resend() {

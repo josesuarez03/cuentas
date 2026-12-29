@@ -25,6 +25,7 @@ const fail = (error: string): AuthFailure => ({ ok: false, error });
 const invalid = () => fail('No se ha podido completar. Inténtalo de nuevo.');
 const noAccess = () => fail('Este email no tiene acceso.');
 const noAccount = (): AuthFailure => ({ ok: false, error: 'Todavía no hay ninguna cuenta con este email.', reason: 'no_account' });
+const savedButOut = (error: string): AuthFailure => ({ ok: false, error, reason: 'password_saved' });
 const notSent = () => fail('No hemos podido enviar el código. Inténtalo de nuevo.');
 
 /** Solo el nombre y el código: el mensaje de un error de Drizzle incluye los parámetros (email, sesión…). */
@@ -131,10 +132,10 @@ export async function completeCodeAction(
   }
   try {
     if (await signIn(email, password, client)) return { ok: true };
-    return fail('La contraseña se ha cambiado a la vez desde otro dispositivo. Entra con la última que pusiste.');
+    return savedButOut('La contraseña se ha cambiado a la vez desde otro dispositivo. Entra con la última que pusiste.');
   } catch (error) {
     logError('Error al entrar tras poner la contraseña:', error);
-    return fail('La contraseña está guardada, pero no hemos podido entrar. Entra con ella.');
+    return savedButOut('La contraseña está guardada, pero no hemos podido entrar. Entra con ella.');
   }
 }
 

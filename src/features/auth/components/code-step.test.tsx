@@ -30,7 +30,7 @@ function fill(c = '481902', p = PASSWORD) {
 }
 function show(props: Partial<React.ComponentProps<typeof CodeStep>> = {}) {
   const onDone = vi.fn();
-  render(<CodeStep pending={PENDING} onDone={onDone} {...props} />);
+  render(<CodeStep pending={PENDING} onDone={onDone} onPasswordSaved={vi.fn()} {...props} />);
   return { onDone };
 }
 

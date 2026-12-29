@@ -1,4 +1,5 @@
 import { cachesToDelete } from '@/sw/policy';
+import { clearLoginNotice } from './login-notice';
 import { forgetRefresh } from './session-refresh';
 
 /**
@@ -8,6 +9,7 @@ import { forgetRefresh } from './session-refresh';
  */
 export async function clearDeviceData(): Promise<void> {
   forgetRefresh(); // la próxima sesión se renueva, y su dispositivo queda recordado, nada más entrar
+  clearLoginNotice();
   try {
     if (typeof caches === 'undefined') return;
     const names = await caches.keys();

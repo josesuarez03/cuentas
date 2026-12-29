@@ -3,6 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { saveLoginNotice } from '@/features/auth/client/login-notice';
 import { clearPendingCode, type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
 import { useAuthRequest } from '@/features/auth/client/use-auth-request';
 import { CodeStep } from '@/features/auth/components/code-step';
@@ -57,6 +58,13 @@ function AccessDetails({ email, hasPassword, hasGoogle }: Access) {
     void queryClient.invalidateQueries({ queryKey: settingsKey });
   }
 
+  // Guardarla ha cerrado todas las sesiones, también esta.
+  function signInAgain(error: string) {
+    close();
+    saveLoginNotice({ email, error });
+    window.location.replace('/login');
+  }
+
   return (
     <div className="flex flex-col gap-3 py-3">
       <div className="flex flex-col gap-1 text-[15px] text-ink">
@@ -78,7 +86,7 @@ function AccessDetails({ email, hasPassword, hasGoogle }: Access) {
             <DialogTitle>Revisa tu correo</DialogTitle>
             <DialogDescription className="sr-only">Escribe el código y tu contraseña nueva</DialogDescription>
           </DialogHeader>
-          {pending && <CodeStep pending={pending} onDone={done} />}
+          {pending && <CodeStep pending={pending} onDone={done} onPasswordSaved={signInAgain} />}
         </DialogContent>
       </Dialog>
     </div>

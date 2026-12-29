@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readLoginNotice, saveLoginNotice } from '@/features/auth/client/login-notice';
 import { type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
 import { AuthScreen } from './auth-screen';
 
@@ -19,6 +21,7 @@ const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString()
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   define('onLine', true);
   setStandalone(false);
   vi.stubGlobal('location', { ...window.location, replace });
@@ -223,6 +226,57 @@ describe('He olvidado mi contraseña', () => {
     expect(document.activeElement).toBe(await heading('Crear cuenta'));
     expect(input('Email').value).toBe(EMAIL);
     expect(input('Nombre').value).toBe('');
+  });
+});
+
+describe('contraseña guardada, pero sin haber entrado', () => {
+  const SAVED = 'La contraseña está guardada, pero no hemos podido entrar. Entra con ella.';
+
+  it('del código pasa a Entrar con el email puesto y el aviso, y olvida el código', async () => {
+    actions.completeCodeAction.mockResolvedValue({ ok: false, error: SAVED, reason: 'password_saved' });
+    actions.loginAction.mockReturnValue(new Promise(() => {}));
+    savePendingCode({ mode: 'reset', email: EMAIL, expiresAt: inMinutes(8) });
+    show();
+    await userEvent.type(input('Código'), '481902');
+    await userEvent.type(input('Contraseña nueva'), 'una-clave-larga');
+    await press('Confirmar');
+    expect(document.activeElement).toBe(await heading('Entrar'));
+    expect(input('Email').value).toBe(EMAIL);
+    expect(screen.getByRole('alert').textContent).toBe(SAVED);
+    expect(readPendingCode()).toBeNull();
+
+    await userEvent.type(input('Contraseña'), 'una-clave-larga');
+    await press('Entrar');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('desde Ajustes, Entrar abre con el email y el aviso, también si la página se carga dos veces', () => {
+    saveLoginNotice({ email: EMAIL, error: SAVED });
+    for (let i = 0; i < 2; i++) {
+      render(<StrictMode><AuthScreen next="/inicio" /></StrictMode>);
+      expect(input('Email').value).toBe(EMAIL);
+      expect(screen.getByRole('alert').textContent).toBe(SAVED);
+      cleanup();
+    }
+  });
+
+  it('después de entrar, el aviso no vuelve a salir', async () => {
+    saveLoginNotice({ email: EMAIL, error: SAVED });
+    actions.loginAction.mockResolvedValue({ ok: true });
+    show();
+    await userEvent.type(input('Contraseña'), 'una-clave-larga');
+    await press('Entrar');
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(readLoginNotice()).toBeNull();
+  });
+
+  it('un aviso ilegible no rompe Entrar', () => {
+    for (const stored of ['{', 'null', '{"email":1}']) {
+      sessionStorage.setItem('kuadrix.aviso-entrar', stored);
+      show();
+      expect(screen.queryByRole('alert')).toBeNull();
+      cleanup();
+    }
   });
 });
 

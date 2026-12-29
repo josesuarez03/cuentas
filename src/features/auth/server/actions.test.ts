@@ -42,7 +42,7 @@ const BAD_LOGIN = { ok: false, error: 'El email o la contraseña no son correcto
 const LOCKED = { ok: false, error: 'Demasiados intentos. Prueba en 15 minutos o cambia la contraseña.' };
 const BAD_PASSWORD = { ok: false, error: 'La contraseña debe tener entre 10 y 128 caracteres.' };
 const SEND_FAILED = { ok: false, error: 'No hemos podido enviar el código. Inténtalo de nuevo.' };
-const CHANGED = { ok: false, error: 'La contraseña se ha cambiado a la vez desde otro dispositivo. Entra con la última que pusiste.' };
+const CHANGED = { ok: false, error: 'La contraseña se ha cambiado a la vez desde otro dispositivo. Entra con la última que pusiste.', reason: 'password_saved' };
 const BAD_CODE = { ok: false, error: 'Escribe las 6 cifras del código.' };
 const DEAD = { ok: false, error: 'Este código ya no vale. Pide otro.' };
 
@@ -207,6 +207,15 @@ describe('crear cuenta', () => {
     expect(await db.select().from(s.session)).toEqual([]);
     expect(await db.select().from(s.authDevices)).toEqual([]);
     expect(sessionCookieCleared()).toBe(true);
+  });
+
+  it('si la guarda pero no puede entrar, dice que la contraseña ya vale', async () => {
+    const code = await askCode();
+    vi.spyOn((await auth.$context).password, 'verify').mockRejectedValueOnce(new Error('sin servicio'));
+    expect(await completeCodeAction({ mode: 'signup', email: EMAIL, name: 'Ana', code, password: PASSWORD })).toEqual({
+      ok: false, error: 'La contraseña está guardada, pero no hemos podido entrar. Entra con ella.', reason: 'password_saved',
+    });
+    expect(await loginAction({ email: EMAIL, password: PASSWORD })).toEqual({ ok: true });
   });
 
   it('un código que no son 6 cifras no gasta intentos; los espacios no cuentan', async () => {

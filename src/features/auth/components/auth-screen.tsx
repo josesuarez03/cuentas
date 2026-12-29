@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { clearDeviceData } from '@/features/auth/client/device-data';
+import { type LoginNotice, readLoginNotice } from '@/features/auth/client/login-notice';
 import { clearPendingCode, type PendingCode, readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
 import { currentPlatform, isInstalledIos } from '@/features/auth/client/platform';
 import { Button } from '@/shared/components/ui/button';
@@ -42,13 +43,21 @@ function GoogleOption({ next }: { next: string }) {
 /** `next` llega ya validado con `safeNext`. */
 export function AuthScreen({ next, googleError = false }: { next: string; googleError?: boolean }) {
   const [step, setStep] = useState<Step>({ screen: 'login' });
+  const [notice, setNotice] = useState<string | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const shown = useRef(step.screen);
+
+  function passwordSaved({ email, error }: LoginNotice) {
+    setNotice(error);
+    setStep({ screen: 'login', email });
+  }
 
   // Después de montar: el servidor no conoce lo guardado en el dispositivo.
   useLayoutEffect(() => {
     const pending = readPendingCode();
-    if (pending) setStep({ screen: 'code', pending });
+    if (pending) return setStep({ screen: 'code', pending });
+    const saved = readLoginNotice();
+    if (saved) passwordSaved(saved);
   }, []);
 
   useEffect(() => {
@@ -64,12 +73,14 @@ export function AuthScreen({ next, googleError = false }: { next: string; google
   const signup = (email?: string) => setStep({ screen: 'signup', email });
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col gap-4" onSubmit={() => setNotice(null)}>
       <h2 ref={title} tabIndex={-1} className="text-xl font-semibold text-ink outline-none">{TITLES[step.screen]}</h2>
       {step.screen === 'login' && (
         <>
           {googleError && <FormError>Este email no tiene acceso. Entra con la cuenta de Google autorizada.</FormError>}
-          <LoginForm email={step.email} onDone={enter} onForgot={(email) => setStep({ screen: 'reset', email })} />
+          {notice && <FormError>{notice}</FormError>}
+          {/* `key`: el email guardado llega con el formulario ya montado. */}
+          <LoginForm key={step.email} email={step.email} onDone={enter} onForgot={(email) => setStep({ screen: 'reset', email })} />
           <GoogleOption next={next} />
           <Button variant="link" onClick={() => signup()}>Crear cuenta</Button>
         </>
@@ -89,6 +100,7 @@ export function AuthScreen({ next, googleError = false }: { next: string; google
         <CodeStep
           pending={step.pending}
           onDone={enter}
+          onPasswordSaved={(error) => passwordSaved({ email: step.pending.email, error })}
           onChangeEmail={() => {
             clearPendingCode();
             const { mode, email, name } = step.pending;

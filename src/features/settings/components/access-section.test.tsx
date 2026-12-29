@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readLoginNotice } from '@/features/auth/client/login-notice';
 import { readPendingCode, savePendingCode } from '@/features/auth/client/pending-code';
 import { settingsKey, type SettingsView } from '@/features/settings/domain/types';
 import { AccessSection } from './access-section';
@@ -19,11 +20,12 @@ const setOnline = (v: boolean) => Object.defineProperty(navigator, 'onLine', { c
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   setOnline(true);
   actions.requestCodeAction.mockImplementation(async () => ({ ok: true, expiresAt: soon() }));
   actions.completeCodeAction.mockResolvedValue({ ok: true });
 });
-afterEach(() => { cleanup(); vi.resetAllMocks(); setOnline(true); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); setOnline(true); });
 
 function show(access: SettingsView['access'] | undefined = ACCESS) {
   const qc = new QueryClient();
@@ -133,6 +135,22 @@ describe('el diálogo', () => {
     await waitFor(() => expect(dialog()).toBeNull());
     expect(readPendingCode()).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(button('Poner contraseña')));
+  });
+
+  it('si la guarda pero no puede entrar, va a /login con el email y el aviso', async () => {
+    const error = 'La contraseña está guardada, pero no hemos podido entrar. Entra con ella.';
+    actions.completeCodeAction.mockResolvedValue({ ok: false, error, reason: 'password_saved' });
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, replace });
+    show();
+    const box = await open();
+    await userEvent.type(within(box).getByLabelText('Código'), '481902');
+    await userEvent.type(within(box).getByLabelText('Contraseña nueva'), 'una-clave-larga');
+    await userEvent.click(within(box).getByRole('button', { name: 'Confirmar' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+    expect(readLoginNotice()).toEqual({ email: EMAIL, error });
+    expect(readPendingCode()).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it('al guardar se cierra, avisa y refresca los ajustes', async () => {
