@@ -5,10 +5,6 @@ export function isIos(env: Platform): boolean {
   return /iPhone|iPad|iPod/.test(env.userAgent) || (/Macintosh/.test(env.userAgent) && env.maxTouchPoints > 1);
 }
 
-export function isInstalledIos(env: Platform): boolean {
-  return env.standalone && isIos(env);
-}
-
 export function currentPlatform(): Platform {
   return {
     userAgent: navigator.userAgent,
