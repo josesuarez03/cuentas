@@ -2,7 +2,7 @@ import { and, eq, gt, inArray } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { NotFoundError, notConfirmed } from '@/features/month/server/entries';
-import { FUND_NOTE, insertRecurringInOpenMonths, openMonthsFrom } from '@/features/month/server/months';
+import { FUND_NOTE, insertRecurringInOpenMonths, lockUser, openMonthsFrom } from '@/features/month/server/months';
 import { currentYearMonth, type YearMonth } from '@/lib/year-month';
 import type { RecurringInput } from '../domain/recurring-schema';
 
@@ -72,6 +72,7 @@ export async function updateRecurring(
 ): Promise<void> {
   await assertRefs(db, userId, input.kind, input.categoryId, input.accountId);
   await db.transaction(async (tx) => {
+    await lockUser(tx, userId);
     const owned = and(eq(s.recurringItems.id, id), eq(s.recurringItems.userId, userId));
     const [before] = await tx.select({ amountCents: s.recurringItems.amountCents }).from(s.recurringItems).where(owned);
     if (!before) throw new NotFoundError('Partida no encontrada');

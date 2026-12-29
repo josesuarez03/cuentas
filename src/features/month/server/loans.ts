@@ -71,19 +71,20 @@ export async function markLoanRepaid(
   const month = await openMonth(db, userId, ym);
 
   await db.transaction(async (tx) => {
-    const claimed = await tx.update(s.loans).set({ repaidMonthId: month.id })
+    // El importe puede haber cambiado desde que se leyó arriba.
+    const [claimed] = await tx.update(s.loans).set({ repaidMonthId: month.id })
       .where(and(eq(s.loans.id, loanId), eq(s.loans.userId, userId), isNull(s.loans.repaidMonthId)))
-      .returning({ id: s.loans.id });
-    if (claimed.length === 0) return;
+      .returning();
+    if (!claimed) return;
     const categoryId = await loansCategoryId(tx, userId);
     await tx.insert(s.entries).values({
       monthId: month.id,
       recurringItemId: null,
       kind: 'loan_repayment',
-      name: `${loan.person} te devuelve`,
+      name: `${claimed.person} te devuelve`,
       categoryId,
-      accountId: loan.accountId,
-      amountCents: loan.amountCents,
+      accountId: claimed.accountId,
+      amountCents: claimed.amountCents,
       status: null,
       loanId: loan.id,
     });

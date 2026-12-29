@@ -4,6 +4,7 @@ import type { Db } from '@/db/types';
 import type { YearMonth } from '@/lib/year-month';
 import { formatEuros } from '@/lib/money';
 import { NotFoundError, openMonth } from './entries';
+import { lockUser } from './months';
 
 export interface NewPocketExpense { yearMonth: string; pocketId: string; amountCents: number; note: string | null }
 export interface NewFundSpend { yearMonth: string; fundId: string; amountCents: number; note: string | null }
@@ -46,15 +47,19 @@ async function spendableFrom(db: Db, fundId: string, ym: YearMonth): Promise<num
 
 export async function spendFromFund(db: Db, userId: string, input: NewFundSpend): Promise<void> {
   assertPositive(input.amountCents);
-  const month = await openMonth(db, userId, input.yearMonth as YearMonth);
-  const [fund] = await db
-    .select({ id: s.funds.id })
-    .from(s.funds)
-    .where(and(eq(s.funds.id, input.fundId), eq(s.funds.userId, userId)));
-  if (!fund) throw new NotFoundError('Hucha no encontrada');
-  const available = await spendableFrom(db, fund.id, month.yearMonth);
-  if (input.amountCents > available) throw new RangeError(`La hucha solo tiene ${formatEuros(available)}.`);
-  await db.insert(s.fundMovements).values({
-    fundId: fund.id, monthId: month.id, amountCents: -input.amountCents, note: input.note,
+  await db.transaction(async (tx) => {
+    // Dos gastos a la vez verían el mismo saldo y lo dejarían en negativo.
+    await lockUser(tx, userId);
+    const month = await openMonth(tx, userId, input.yearMonth as YearMonth);
+    const [fund] = await tx
+      .select({ id: s.funds.id })
+      .from(s.funds)
+      .where(and(eq(s.funds.id, input.fundId), eq(s.funds.userId, userId)));
+    if (!fund) throw new NotFoundError('Hucha no encontrada');
+    const available = await spendableFrom(tx, fund.id, month.yearMonth);
+    if (input.amountCents > available) throw new RangeError(`La hucha solo tiene ${formatEuros(available)}.`);
+    await tx.insert(s.fundMovements).values({
+      fundId: fund.id, monthId: month.id, amountCents: -input.amountCents, note: input.note,
+    });
   });
 }

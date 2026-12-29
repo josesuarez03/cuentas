@@ -7,7 +7,7 @@ import { assertRefs } from '@/features/settings/server/templates';
 import { todayIso } from '@/lib/iso-date';
 import { addMonths, type YearMonth } from '@/lib/year-month';
 import { assertAmount, ClosedMonthError, insertEntryOnce, NotFoundError, notConfirmed, propagateAmount } from './entries';
-import { openMonthsFrom } from './months';
+import { lockUser, openMonthsFrom } from './months';
 
 export interface EntryPatch { name: string; amountCents: number; categoryId: string; accountId: string }
 export interface DeletedEntry extends EntryPatch {
@@ -20,16 +20,29 @@ export interface DeletedEntry extends EntryPatch {
 }
 export type DeleteScope = 'month' | 'following';
 
+const ENTRY_NOT_FOUND = 'Partida no encontrada';
+
 type EntryRow = typeof s.entries.$inferSelect;
 
 export async function editableEntry(db: Db, userId: string, entryId: string): Promise<{ entry: EntryRow; yearMonth: YearMonth }> {
   const [row] = await db.select({ entry: s.entries, yearMonth: s.months.yearMonth, monthStatus: s.months.status })
     .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
     .where(and(eq(s.entries.id, entryId), eq(s.months.userId, userId)));
-  if (!row) throw new NotFoundError('Partida no encontrada');
+  if (!row) throw new NotFoundError(ENTRY_NOT_FOUND);
   if (row.monthStatus === 'closed') throw new ClosedMonthError('El mes está cerrado');
   if (row.entry.cardInstallmentId) throw new RangeError('Las compras con tarjeta no se pueden cambiar aquí.');
   return row;
+}
+
+/** Si la partida ya no está, falla y se deshace todo. */
+async function setEntry(db: Db, entryId: string, values: Partial<EntryRow>) {
+  const rows = await db.update(s.entries).set(values).where(eq(s.entries.id, entryId)).returning({ id: s.entries.id });
+  if (rows.length === 0) throw new NotFoundError(ENTRY_NOT_FOUND);
+}
+
+async function removeEntry(db: Db, entryId: string) {
+  const rows = await db.delete(s.entries).where(eq(s.entries.id, entryId)).returning({ id: s.entries.id });
+  if (rows.length === 0) throw new NotFoundError(ENTRY_NOT_FOUND);
 }
 
 async function updateLoanAmount(db: Db, userId: string, entry: EntryRow, patch: EntryPatch) {
@@ -42,7 +55,7 @@ async function updateLoanAmount(db: Db, userId: string, entry: EntryRow, patch: 
     .where(and(eq(s.loans.id, entry.loanId), eq(s.loans.userId, userId), isNull(s.loans.repaidMonthId)))
     .returning({ id: s.loans.id });
   if (!loan) throw new RangeError('Este préstamo no se puede editar aquí.');
-  await db.update(s.entries).set({ amountCents: patch.amountCents }).where(eq(s.entries.id, entry.id));
+  await setEntry(db, entry.id, { amountCents: patch.amountCents });
 }
 
 async function assertNotMovedToCard(db: Db, userId: string, accountId: string) {
@@ -62,6 +75,8 @@ async function paysOnAfterMove(db: Db, userId: string, entry: EntryRow, yearMont
 export async function updateEntry(db: Db, userId: string, entryId: string, patch: EntryPatch): Promise<void> {
   assertAmount(patch.amountCents);
   await db.transaction(async (tx) => {
+    // Antes que la partida y su plantilla, igual que en Ajustes: en otro orden podrían bloquearse entre sí.
+    await lockUser(tx, userId);
     const { entry, yearMonth } = await editableEntry(tx, userId, entryId);
     if (entry.kind === 'loan_out' || entry.kind === 'loan_repayment') return updateLoanAmount(tx, userId, entry, patch);
 
@@ -71,7 +86,7 @@ export async function updateEntry(db: Db, userId: string, entryId: string, patch
     }
     const { name, amountCents, categoryId, accountId } = patch;
     const paysOn = await paysOnAfterMove(tx, userId, entry, yearMonth, accountId);
-    await tx.update(s.entries).set({ name, amountCents, categoryId, accountId, paysOn }).where(eq(s.entries.id, entryId));
+    await setEntry(tx, entryId, { name, amountCents, categoryId, accountId, paysOn });
     if (!entry.recurringItemId) return;
 
     // Solo lo que cambia: la plantilla puede haberse editado en Ajustes después de generar esta partida.
@@ -97,7 +112,7 @@ async function deleteLoanEntry(db: Db, userId: string, entry: EntryRow) {
     const [loan] = await db.delete(s.loans).where(and(owned, isNull(s.loans.repaidMonthId))).returning({ id: s.loans.id });
     if (!loan) throw new RangeError('Elimina antes la devolución.');
   }
-  await db.delete(s.entries).where(eq(s.entries.id, entry.id));
+  await removeEntry(db, entry.id);
 }
 
 /** Desactiva la recurrente y la quita de los meses abiertos posteriores; un ingreso ya confirmado se conserva. */
@@ -118,13 +133,14 @@ export async function deleteEntry(
   db: Db, userId: string, entryId: string, scope: DeleteScope,
 ): Promise<DeletedEntry | null> {
   return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
     const { entry, yearMonth } = await editableEntry(tx, userId, entryId);
     const { kind, name, amountCents, categoryId, accountId, status, confirmedAt, createdAt } = entry;
     if (kind === 'loan_out' || kind === 'loan_repayment') {
       await deleteLoanEntry(tx, userId, entry);
       return null;
     }
-    await tx.delete(s.entries).where(eq(s.entries.id, entryId));
+    await removeEntry(tx, entryId);
     if (entry.recurringItemId) {
       if (scope === 'following') await stopRecurring(tx, userId, entry.recurringItemId, yearMonth);
       return null;

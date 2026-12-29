@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
@@ -68,6 +68,14 @@ describe('markLoanRepaid', () => {
     await markLoanRepaid(db, f.userId, id, '2026-10');
     const rows = await db.select().from(s.entries).where(eq(s.entries.kind, 'loan_repayment'));
     expect(rows).toHaveLength(1);
+  });
+  it('si el importe cambia entre leer el préstamo y cobrarlo, entra el nuevo', async () => {
+    const id = await lend();
+    await db.execute(sql`create function change_amount() returns trigger language plpgsql as $$ begin new.amount_cents := 25000; return new; end $$`);
+    await db.execute(sql`create trigger change_amount before update of repaid_month_id on loans for each row execute function change_amount()`);
+    await markLoanRepaid(db, f.userId, id, '2026-10');
+    const [repayment] = await db.select().from(s.entries).where(eq(s.entries.kind, 'loan_repayment'));
+    expect(repayment.amountCents).toBe(25000);
   });
   it('no deja cobrar préstamos de otro usuario', async () => {
     const id = await lend();
