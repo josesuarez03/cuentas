@@ -432,13 +432,13 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 
 **Interfaces — Produces:** `AccountBalance` añade `bank: string`. `groupByBank<T extends { bank: string; name: string }>(accounts: T[]): { bank: string; accounts: T[]; grouped: boolean }[]`.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - `'BBVA'`, `' bbva '` y `'Bbva'` forman un grupo titulado con el primer nombre, sin espacios; un banco con una sola cuenta → `grouped: false`; con banco vacío nunca se agrupan. Orden alfabético por banco (o por cuenta si no está agrupada) y, dentro, por nombre.
   - Patrimonio: cabecera «BBVA · 3 cuentas» con la suma de estimados (la deuda resta). Si a una le falta saldo: «Falta el saldo de BBVA ahorro».
   - Ajustes: misma cabecera, sin importe.
-- [ ] **Step 2:** `pnpm test src/features/wealth src/features/settings` → FAIL.
-- [ ] **Step 3:** Implementa; los grupos se muestran siempre desplegados, con la cabecera como `h3`.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: cuentas agrupadas por banco`.
+- [x] **Step 2:** `pnpm test src/features/wealth src/features/settings` → FAIL.
+- [x] **Step 3:** Implementa; los grupos se muestran siempre desplegados, con la cabecera como `h3`.
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: cuentas agrupadas por banco`.
 
 ---
 
