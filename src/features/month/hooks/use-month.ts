@@ -80,9 +80,10 @@ export function once(fn: () => void): () => void {
 
 type QueryKeys = readonly (readonly unknown[])[];
 
+/** El mes va con los datos del guardado: «Reintentar» puede pulsarse cuando ya se mira otro. */
 export function useMonthMutation<V, R extends ActionResult>(
   ym: string,
-  action: (vars: V) => Promise<R>,
+  action: (vars: V, ym: string) => Promise<R>,
   apply: (view: MonthView, vars: V) => MonthView,
   options: {
     alsoInvalidate?: QueryKeys | ((vars: V) => QueryKeys);
@@ -91,33 +92,37 @@ export function useMonthMutation<V, R extends ActionResult>(
   } = {},
 ) {
   const qc = useQueryClient();
+  type Sent = { ym: string; vars: V };
   const mutation = useMutation({
-    mutationFn: (vars: V) => runAction(() => action(vars)),
-    onMutate: async (vars: V) => {
-      await qc.cancelQueries({ queryKey: monthKey(ym) });
-      const previous = qc.getQueryData<MonthResponse>(monthKey(ym));
-      if (previous) qc.setQueryData<MonthResponse>(monthKey(ym), { ...previous, view: apply(previous.view, vars) });
-      // Si se cambia de mes con el guardado en curso, lo que sigue se ejecuta con el `ym` nuevo: se usa el de aquí.
-      return { previous, ym };
+    mutationFn: (sent: Sent) => runAction(() => action(sent.vars, sent.ym)),
+    onMutate: async (sent: Sent) => {
+      const key = monthKey(sent.ym);
+      await qc.cancelQueries({ queryKey: key });
+      const previous = qc.getQueryData<MonthResponse>(key);
+      if (previous) qc.setQueryData<MonthResponse>(key, { ...previous, view: apply(previous.view, sent.vars) });
+      return { previous };
     },
-    onSuccess: (result, vars) => options.onSuccess?.(result, vars),
-    onError: (error, vars, context) => {
-      if (context?.previous) qc.setQueryData(monthKey(context.ym), context.previous);
+    onSuccess: (result, sent) => options.onSuccess?.(result, sent.vars),
+    onError: (error, sent, context) => {
+      if (context?.previous) qc.setQueryData(monthKey(sent.ym), context.previous);
       const message = error instanceof SaveError ? error.message : SAVE_ERROR;
       // Lo que rechaza el servidor volvería a fallar igual.
       toast.error(message, message === SAVE_ERROR
-        ? { action: { label: 'Reintentar', onClick: once(() => mutation.mutate(vars)) } }
+        ? { action: { label: 'Reintentar', onClick: once(() => mutation.mutate(sent)) } }
         : undefined);
     },
-    onSettled: (_data, _error, vars, context) => Promise.all([
-      qc.invalidateQueries({ queryKey: monthKey(context?.ym ?? ym) }),
+    onSettled: (_data, _error, { ym, vars }) => Promise.all([
+      qc.invalidateQueries({ queryKey: monthKey(ym) }),
       // La respuesta del mes anterior incluye los ingresos adelantados de este (`earlyIncomes`).
-      qc.invalidateQueries({ queryKey: monthKey(addMonths(context?.ym ?? ym, -1)) }),
+      qc.invalidateQueries({ queryKey: monthKey(addMonths(ym, -1)) }),
       qc.invalidateQueries({ queryKey: wealthKey }),
       ...(typeof options.alsoInvalidate === 'function' ? options.alsoInvalidate(vars) : options.alsoInvalidate ?? []).map((queryKey) => qc.invalidateQueries({ queryKey })),
     ]),
   });
-  return mutation;
+  return {
+    mutate: (vars: V, callbacks?: { onSuccess?: () => void }) => mutation.mutate({ ym, vars }, callbacks),
+    mutateAsync: (vars: V) => mutation.mutateAsync({ ym, vars }),
+  };
 }
 
 /** Una recurrente puede estar en cualquier mes, y su plantilla en Ajustes. */

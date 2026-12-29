@@ -7,7 +7,7 @@ import { useMonthMutation } from './use-month';
 export function useSetMonthStatus(ym: string) {
   return useMonthMutation(
     ym,
-    (status: 'open' | 'closed') => (status === 'open' ? reopenMonthAction(ym) : closeMonthAction(ym)),
+    (status: 'open' | 'closed', month) => (status === 'open' ? reopenMonthAction(month) : closeMonthAction(month)),
     (view, status) => recomputeView({ ...view, status }),
   );
 }
