@@ -20,6 +20,9 @@ const DESCRIPTIONS: Record<EntryView['origin'], string> = {
   purchase: '',
 };
 
+/** El mismo límite que comprueba `updateEntryAction`. */
+const NAME_MAX = 80;
+
 function describe(entry: EntryView): string {
   if (!entry.locked) return DESCRIPTIONS[entry.origin];
   if (entry.loanPerson === null) return 'Este préstamo no se puede editar aquí.';
@@ -82,7 +85,16 @@ function EditEntryForm({ entry, catalog, onSave, onClose }: {
       }}
     >
       {!isLoan && (
-        <form.Field name="name" validators={{ onSubmit: ({ value }) => (value.trim() ? undefined : 'Escribe un nombre.') }}>
+        <form.Field
+          name="name"
+          validators={{
+            onSubmit: ({ value }) => {
+              const name = value.trim();
+              if (!name) return 'Escribe un nombre.';
+              return name.length > NAME_MAX ? 'El nombre es demasiado largo.' : undefined;
+            },
+          }}
+        >
           {(field) => <TextField field={field} label="Nombre" />}
         </form.Field>
       )}
@@ -131,7 +143,12 @@ export function EditEntrySheet({ open, entry, catalog, onOpenChange, onSave, onD
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side={desktop ? 'right' : 'bottom'}
-        className={cn('overflow-y-auto shadow-sheet', !desktop && 'max-h-[90dvh] rounded-t-[14px]')}
+        className={cn('overflow-y-auto shadow-sheet outline-none', !desktop && 'max-h-[90dvh] rounded-t-[14px]')}
+        onOpenAutoFocus={(event) => {
+          // A la hoja y no al primer campo, que en el móvil sacaría el teclado encima del formulario.
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <SheetHeader>
@@ -139,7 +156,7 @@ export function EditEntrySheet({ open, entry, catalog, onOpenChange, onSave, onD
           <SheetDescription>{describe(entry)}</SheetDescription>
         </SheetHeader>
         <div className="flex flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-          {!entry.locked && <EditEntryForm entry={entry} catalog={catalog} onSave={onSave} onClose={() => onOpenChange(false)} />}
+          {!entry.locked && <EditEntryForm key={entry.id} entry={entry} catalog={catalog} onSave={onSave} onClose={() => onOpenChange(false)} />}
           {entry.deletable && (
             <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
               Eliminar

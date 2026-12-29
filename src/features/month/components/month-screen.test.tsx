@@ -9,6 +9,7 @@ import { mapEntries, recomputeView, type EntryView } from '@/features/month/doma
 import type { MonthResponse } from '@/features/month/hooks/use-month';
 import { confirmIncomeAction, deleteEntryAction, restoreEntryAction, updateEntryAction } from '@/features/month/server/actions';
 import type { DeletedEntry } from '@/features/month/server/edit-entries';
+import { SAVE_ERROR } from '@/features/month/save-error';
 import { useMonthStore } from '@/features/month/store/month-store';
 import { settingsKey } from '@/features/settings/domain/types';
 import { wealthKey } from '@/features/wealth/domain/types';
@@ -171,7 +172,7 @@ describe('MonthScreen: eliminar', () => {
     expect(deleteEntryAction).toHaveBeenCalledExactlyOnceWith('e1', 'month');
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Gym eliminada.', expect.anything()));
     await waitFor(() => expect(document.activeElement).toBe(row('Spotify')));
-    expect(invalidated(wealthKey)).toBe(true);
+    await waitFor(() => expect(invalidated(wealthKey)).toBe(true));
     expect(lastAction(toast.success).label).toBe('Deshacer');
     lastAction(toast.success).onClick();
     await waitFor(() => expect(restoreEntryAction).toHaveBeenCalledExactlyOnceWith(deleted));
@@ -190,9 +191,9 @@ describe('MonthScreen: eliminar', () => {
     undo.onClick();
     expect(toast.error).not.toHaveBeenCalled();
 
-    answer({ ok: false, error: 'El mes está cerrado' });
+    answer({ ok: false, error: SAVE_ERROR });
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
-    expect(vi.mocked(toast.error).mock.lastCall![0]).toBe('El mes está cerrado');
+    expect(vi.mocked(toast.error).mock.lastCall![0]).toBe(SAVE_ERROR);
     const retry = lastAction(toast.error);
     expect(retry.label).toBe('Reintentar');
     retry.onClick();
@@ -201,6 +202,26 @@ describe('MonthScreen: eliminar', () => {
     await waitFor(() => expect(restoreEntryAction).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(qc.isMutating()).toBe(0));
     expect(restoreEntryAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('si falla y se reintenta, también ofrece «Deshacer»', async () => {
+    vi.mocked(deleteEntryAction).mockResolvedValueOnce({ ok: false, error: SAVE_ERROR });
+    await show();
+    await deleteFromSheet('Gym');
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(toast.success).not.toHaveBeenCalled();
+    lastAction(toast.error).onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
+    lastAction(toast.success).onClick();
+    await waitFor(() => expect(restoreEntryAction).toHaveBeenCalledExactlyOnceWith(deleted));
+  });
+
+  it('«Deshacer» aparece sin esperar a que se vuelva a pedir el mes', async () => {
+    await show();
+    vi.mocked(fetch).mockImplementation(() => new Promise(() => {}));
+    await deleteFromSheet('Gym');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Gym eliminada.', expect.anything()));
+    expect(qc.isMutating()).toBe(1);
   });
 
   it('deshacer tras pasar a otro mes refresca el mes de la partida', async () => {
@@ -224,16 +245,16 @@ describe('MonthScreen: eliminar', () => {
     await waitFor(() => expect(row('Spotify')).toBeNull());
     expect(deleteEntryAction).toHaveBeenCalledExactlyOnceWith('e2', 'following');
     await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('Spotify eliminada.', undefined));
-    for (const key of [['month', '2027-02'], settingsKey, wealthKey]) expect(invalidated(key)).toBe(true);
+    for (const key of [['month', '2027-02'], settingsKey, wealthKey]) await waitFor(() => expect(invalidated(key)).toBe(true));
     await waitFor(() => expect(document.activeElement).toBe(row('Préstamo a Juan')));
   });
 
   it.each([
-    ['la hoja', 'Juan te devuelve', '¿Eliminar la devolución de Juan?', 'e4', deleteFromSheet],
-    ['el gesto', 'Juan te devuelve', '¿Eliminar la devolución de Juan?', 'e4', deleteFromSwipe],
-    ['la hoja', 'Préstamo a Ana', '¿Eliminar el préstamo de Ana?', 'e5', deleteFromSheet],
-    ['el gesto', 'Préstamo a Ana', '¿Eliminar el préstamo de Ana?', 'e5', deleteFromSwipe],
-  ])('desde %s, «%s» pregunta antes de eliminarse; no hay «Deshacer»', async (_, name, title, id, remove) => {
+    ['la hoja', 'Juan te devuelve', '¿Eliminar la devolución de Juan?', 'e4', deleteFromSheet, 'Devolución eliminada.'],
+    ['el gesto', 'Juan te devuelve', '¿Eliminar la devolución de Juan?', 'e4', deleteFromSwipe, 'Devolución eliminada.'],
+    ['la hoja', 'Préstamo a Ana', '¿Eliminar el préstamo de Ana?', 'e5', deleteFromSheet, 'Préstamo eliminado.'],
+    ['el gesto', 'Préstamo a Ana', '¿Eliminar el préstamo de Ana?', 'e5', deleteFromSwipe, 'Préstamo eliminado.'],
+  ])('desde %s, «%s» pregunta antes de eliminarse; no hay «Deshacer»', async (_, name, title, id, remove, text) => {
     await show();
     seed(['month', '2026-12'], wealthKey);
     await remove(name);
@@ -242,9 +263,9 @@ describe('MonthScreen: eliminar', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Eliminar' }));
     await waitFor(() => expect(row(name)).toBeNull());
     expect(deleteEntryAction).toHaveBeenCalledExactlyOnceWith(id, 'month');
-    await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith(`${name} eliminada.`, undefined));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith(text, undefined));
     // Los préstamos están en Patrimonio, y la salida puede estar en otro mes.
-    for (const key of [wealthKey, ['month', '2026-12']]) expect(invalidated(key)).toBe(true);
+    for (const key of [wealthKey, ['month', '2026-12']]) await waitFor(() => expect(invalidated(key)).toBe(true));
   });
 
   it('cancelar no elimina y devuelve el foco a la fila', async () => {

@@ -39,8 +39,9 @@ const loan = entryView({ ...gym, name: 'Préstamo a Juan', kind: 'loan_out', ori
 
 function show(entry: EntryView) {
   const props = { onOpenChange: vi.fn(), onSave: vi.fn(), onDelete: vi.fn() };
-  render(<EditEntrySheet open entry={entry} catalog={catalog} {...props} />);
-  return props;
+  const sheet = (e: EntryView) => <EditEntrySheet open entry={e} catalog={catalog} {...props} />;
+  const { rerender } = render(sheet(entry));
+  return { ...props, change: (e: EntryView) => rerender(sheet(e)) };
 }
 const field = (name: string) => screen.getByRole('textbox', { name }) as HTMLInputElement;
 const select = (name: string) => screen.getByRole('combobox', { name });
@@ -92,6 +93,36 @@ describe('EditEntrySheet', () => {
       'Escribe un nombre.', 'Escribe un importe, por ejemplo 52,00.',
     ]);
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('no guarda un nombre de más de 80 caracteres', async () => {
+    const { onSave, onOpenChange } = show(gym);
+    await retype('Nombre', 'a'.repeat(81));
+    await userEvent.click(button('Guardar'));
+    expect(screen.getByRole('alert').textContent).toBe('El nombre es demasiado largo.');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await retype('Nombre', ` ${'a'.repeat(80)} `);
+    await userEvent.click(button('Guardar'));
+    expect(onSave).toHaveBeenCalledOnce();
+  });
+
+  it('al cambiar de partida no arrastra lo escrito en la anterior', async () => {
+    const { change } = show(gym);
+    await retype('Nombre', 'A medias');
+    change(entryView({ ...gym, id: 'e2', name: 'Spotify', amountCents: 1199 }));
+    expect(field('Nombre').value).toBe('Spotify');
+    expect(field('Importe (€)').value).toBe('11,99');
+  });
+
+  it('al abrirse, el foco va a la hoja y no a un campo, y no sale de ella', async () => {
+    show(gym);
+    const sheet = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(sheet);
+    await userEvent.tab();
+    expect(document.activeElement).toBe(field('Nombre'));
+    await userEvent.tab({ shift: true });
+    await userEvent.tab({ shift: true });
+    expect(sheet.contains(document.activeElement)).toBe(true);
   });
 
   it('conserva la subcategoría, que no está en el catálogo', async () => {

@@ -6,7 +6,10 @@ import type { EntryView } from '@/features/month/domain/month-view';
 import { entryView } from '@/test/month-view';
 import { DeleteEntryDialog } from './delete-entry-dialog';
 
-afterEach(cleanup);
+const online = vi.hoisted(() => ({ useOnline: vi.fn(() => true) }));
+vi.mock('@/shared/hooks/use-online', () => online);
+
+afterEach(() => { cleanup(); online.useOnline.mockReturnValue(true); });
 
 const spotify = entryView({ id: 'e1', name: 'Spotify', origin: 'recurring', recurringItemId: 'r1' });
 const loan = entryView({ id: 'l1', name: 'Préstamo a Juan', kind: 'loan_out', origin: 'loan', loanPerson: 'Juan' });
@@ -40,4 +43,11 @@ it.each([
   await userEvent.click(screen.getByRole('button', { name }));
   expect(onDelete.mock.calls).toEqual(scope ? [[scope]] : []);
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it.each([[spotify, ['Solo este mes', 'También los siguientes']], [loan, ['Eliminar']]])('sin conexión solo deja cancelar', (entry, choices) => {
+  online.useOnline.mockReturnValue(false);
+  show(entry);
+  const disabled = (screen.getAllByRole('button') as HTMLButtonElement[]).filter((b) => b.disabled).map((b) => b.textContent);
+  expect(disabled).toEqual(choices);
 });

@@ -84,7 +84,11 @@ export function useMonthMutation<V, R extends ActionResult>(
   ym: string,
   action: (vars: V) => Promise<R>,
   apply: (view: MonthView, vars: V) => MonthView,
-  options: { alsoInvalidate?: QueryKeys | ((vars: V) => QueryKeys) } = {},
+  options: {
+    alsoInvalidate?: QueryKeys | ((vars: V) => QueryKeys);
+    /** En cada intento que va bien, también con «Reintentar», y sin esperar a que se vuelva a pedir el mes. */
+    onSuccess?: (result: Extract<R, { ok: true }>, vars: V) => void;
+  } = {},
 ) {
   const qc = useQueryClient();
   const mutation = useMutation({
@@ -93,18 +97,22 @@ export function useMonthMutation<V, R extends ActionResult>(
       await qc.cancelQueries({ queryKey: monthKey(ym) });
       const previous = qc.getQueryData<MonthResponse>(monthKey(ym));
       if (previous) qc.setQueryData<MonthResponse>(monthKey(ym), { ...previous, view: apply(previous.view, vars) });
-      return { previous };
+      // Si se cambia de mes con el guardado en curso, lo que sigue se ejecuta con el `ym` nuevo: se usa el de aquí.
+      return { previous, ym };
     },
+    onSuccess: (result, vars) => options.onSuccess?.(result, vars),
     onError: (error, vars, context) => {
-      if (context?.previous) qc.setQueryData(monthKey(ym), context.previous);
-      toast.error(error instanceof SaveError ? error.message : SAVE_ERROR, {
-        action: { label: 'Reintentar', onClick: once(() => mutation.mutate(vars)) },
-      });
+      if (context?.previous) qc.setQueryData(monthKey(context.ym), context.previous);
+      const message = error instanceof SaveError ? error.message : SAVE_ERROR;
+      // Lo que rechaza el servidor volvería a fallar igual.
+      toast.error(message, message === SAVE_ERROR
+        ? { action: { label: 'Reintentar', onClick: once(() => mutation.mutate(vars)) } }
+        : undefined);
     },
-    onSettled: (_data, _error, vars) => Promise.all([
-      qc.invalidateQueries({ queryKey: monthKey(ym) }),
+    onSettled: (_data, _error, vars, context) => Promise.all([
+      qc.invalidateQueries({ queryKey: monthKey(context?.ym ?? ym) }),
       // La respuesta del mes anterior incluye los ingresos adelantados de este (`earlyIncomes`).
-      qc.invalidateQueries({ queryKey: monthKey(addMonths(ym, -1)) }),
+      qc.invalidateQueries({ queryKey: monthKey(addMonths(context?.ym ?? ym, -1)) }),
       qc.invalidateQueries({ queryKey: wealthKey }),
       ...(typeof options.alsoInvalidate === 'function' ? options.alsoInvalidate(vars) : options.alsoInvalidate ?? []).map((queryKey) => qc.invalidateQueries({ queryKey })),
     ]),
@@ -124,7 +132,7 @@ export function useUpdateEntry(ym: string) {
   );
 }
 
-export function useDeleteEntry(ym: string) {
+export function useDeleteEntry(ym: string, onDeleted: (entry: EntryView, deleted: DeletedEntry | null) => void) {
   return useMonthMutation(
     ym,
     ({ entry, scope }: { entry: EntryView; scope: DeleteScope }) => deleteEntryAction(entry.id, scope),
@@ -135,6 +143,7 @@ export function useDeleteEntry(ym: string) {
         // Al eliminar la devolución, la salida vuelve a editarse, y puede estar en otro mes.
         return entry.origin === 'loan' ? [['month']] : [];
       },
+      onSuccess: ({ deleted }, { entry }) => onDeleted(entry, deleted),
     },
   );
 }

@@ -28,6 +28,12 @@ import type { YearMonth } from '@/lib/year-month';
 import { useMonthStore } from '@/features/month/store/month-store';
 import { useOnline } from '@/shared/hooks/use-online';
 
+function deletedText(entry: EntryView): string {
+  if (entry.kind === 'loan_out') return 'Préstamo eliminado.';
+  if (entry.kind === 'loan_repayment') return 'Devolución eliminada.';
+  return `${entry.name} eliminada.`;
+}
+
 const swipeRowIds = () => [...document.querySelectorAll('[data-slot="swipe-row"]')].map((row) => row.id);
 
 export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMonth; confirmEntryId?: string | null }) {
@@ -39,8 +45,12 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
   const ym = pinned ?? storeYm;
   const query = useMonth(ym);
   const update = useUpdateEntry(ym);
-  const remove = useDeleteEntry(ym);
   const restore = useRestoreEntry(ym);
+  const remove = useDeleteEntry(ym, (entry, deleted) => {
+    toast.success(deletedText(entry), deleted
+      ? { action: { label: 'Deshacer', onClick: once(() => restore.mutate(deleted)) } }
+      : undefined);
+  });
   const status = useSetMonthStatus(ym);
   const [splitOpen, setSplitOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -94,11 +104,7 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
 
   function removeEntry(entry: EntryView, scope: DeleteScope) {
     focusRows.current = focusRows.current.filter((id) => id !== entry.id);
-    remove.mutateAsync({ entry, scope }).then(({ deleted }) => {
-      toast.success(`${entry.name} eliminada.`, deleted
-        ? { action: { label: 'Deshacer', onClick: once(() => restore.mutate(deleted)) } }
-        : undefined);
-    }, () => undefined);
+    remove.mutate({ entry, scope });
   }
 
   /** Dice si pregunta antes: lo hace con lo que no tiene «Deshacer», las recurrentes y los préstamos. */

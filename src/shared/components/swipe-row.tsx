@@ -18,25 +18,29 @@ export function SwipeGroup({ children }: { children: ReactNode }) {
 
 export interface SwipeAction { label: string; tone: 'neutral' | 'danger'; onSelect: () => void }
 
+interface SwipeRowProps {
+  id: string;
+  label: string;
+  onPress: () => void;
+  actions: SwipeAction[];
+  children: ReactNode;
+}
+
 /**
  * Fila que se pulsa y que, al deslizarla con el desplazamiento del navegador, descubre acciones.
  * Con teclado o lector se usa la pulsación, así que quien la use debe ofrecer ahí las mismas acciones.
  * `id` es también el del botón, para poder devolverle el foco.
  */
-export function SwipeRow({ id, label, onPress, disabled, actions, children }: {
-  id: string;
-  label: string;
-  onPress: () => void;
-  disabled: boolean;
-  actions: SwipeAction[];
-  children: ReactNode;
-}) {
+export function SwipeRow({ disabled, ...props }: SwipeRowProps & { disabled: boolean }) {
+  // Al desactivarse se desmonta: si estaba abierta, vuelve cerrada.
+  return disabled ? <div>{props.children}</div> : <ActiveRow {...props} />;
+}
+
+function ActiveRow({ id, label, onPress, actions, children }: SwipeRowProps) {
   const track = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const rowOpened = useContext(SwipeGroupContext);
   const contentId = useId();
-
-  if (disabled) return <div>{children}</div>;
 
   function close() {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;

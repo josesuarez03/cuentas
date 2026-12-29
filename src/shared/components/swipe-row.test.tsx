@@ -25,12 +25,12 @@ const trackOf = (name: string) => screen.getByRole('button', { name }).parentEle
 
 function show({ disabled = false } = {}) {
   const calls = { press: vi.fn(), edit: vi.fn(), remove: vi.fn() };
-  const row = (id: string) => (
+  const row = (id: string, isDisabled: boolean) => (
     <SwipeRow
       id={id}
       label={`Editar ${id}`}
       onPress={() => calls.press(id)}
-      disabled={disabled}
+      disabled={isDisabled}
       actions={[
         { label: 'Editar', tone: 'neutral', onSelect: () => calls.edit(id) },
         { label: 'Eliminar', tone: 'danger', onSelect: () => calls.remove(id) },
@@ -39,8 +39,9 @@ function show({ disabled = false } = {}) {
       <span>{id} −11,99 €</span>
     </SwipeRow>
   );
-  render(<SwipeGroup>{row('Spotify')}{row('Gym')}</SwipeGroup>);
-  return calls;
+  const rows = (isDisabled: boolean) => <SwipeGroup>{row('Spotify', isDisabled)}{row('Gym', isDisabled)}</SwipeGroup>;
+  const { rerender } = render(rows(disabled));
+  return { ...calls, setDisabled: (next: boolean) => rerender(rows(next)) };
 }
 
 describe('SwipeRow', () => {
@@ -69,6 +70,17 @@ describe('SwipeRow', () => {
     show({ disabled: true });
     expect(screen.getByText('Spotify −11,99 €')).toBeTruthy();
     expect(screen.queryAllByRole('button', { hidden: true })).toEqual([]);
+  });
+
+  it('si se desactiva abierta, al activarse vuelve cerrada', async () => {
+    const { press, setDisabled } = show();
+    swipe(trackOf('Editar Spotify'), 160);
+    setDisabled(true);
+    setDisabled(false);
+    expect(screen.queryByRole('button', { name: 'Eliminar' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Eliminar', hidden: true }).map((b) => b.tabIndex)).toEqual([-1, -1]);
+    await userEvent.click(screen.getByRole('button', { name: 'Editar Spotify' }));
+    expect(press).toHaveBeenCalledOnce();
   });
 
   it('abierta ofrece sus acciones; elegir una la cierra', async () => {
