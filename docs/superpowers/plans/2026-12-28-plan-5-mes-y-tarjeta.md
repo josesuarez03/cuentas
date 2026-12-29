@@ -413,14 +413,14 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 - `SettingsView` añade `purchases: SettingsPurchase[]` con `{ id, name, categoryLabel, accountName, amountCents, installmentsTotal, currentInstallment, remainingInstallments }`: solo compras de más de una cuota y sin `cancelledAt`.
 - `installmentRows(view: SettingsView): InstallmentRow[]`: compras y recurrentes a plazos, por nombre, con las terminadas al final.
 
-- [ ] **Step 1: Pruebas que fallan**
+- [x] **Step 1: Pruebas que fallan**
   - «Recurrentes» no muestra planes ni compras; «Cuotas» muestra ambos, con «Cuota 2 de 3 · quedan 1». La cena en un pago no sale en ninguno. El buscador filtra dentro de la pestaña activa.
   - Cuenta de tipo tarjeta: campos «Día de cobro» (5) y «Se paga desde»; otros tipos no los muestran. Día 28 → «Elige un día entre 1 y 27.» Cuenta pagadora ajena, o que es una tarjeta → error. Al cambiar el tipo, ambos quedan `null`.
   - Tarjeta sin cuenta pagadora: aviso «Elige desde qué cuenta se paga».
   - En móvil, las listas de Ajustes usan `SwipeRow`: tocar abre la edición. En Recurrentes, «Eliminar» desactiva y muestra «Spotify desactivada desde el mes que viene.». En escritorio la tabla conserva «Editar».
-- [ ] **Step 2:** `pnpm test src/features/settings` → FAIL.
-- [ ] **Step 3:** Implementa. Filtro con `ToggleGroup`, igual que el de tema. Tocar una compra en «Cuotas» va a `/mes`.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: Ajustes separa recurrentes y cuotas`.
+- [x] **Step 2:** `pnpm test src/features/settings` → FAIL.
+- [x] **Step 3:** Implementa. Filtro con `ToggleGroup`, igual que el de tema. Tocar una compra en «Cuotas» va a `/mes`.
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: Ajustes separa recurrentes y cuotas`.
 
 ---
 
