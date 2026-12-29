@@ -2,9 +2,9 @@
 
 import { useRef, useState } from 'react';
 import { formatAmountInput, parseEuros } from '@/lib/money';
+import { AmountInput } from '@/shared/components/amount-input';
 import { Button } from '@/shared/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
-import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 
 function IncomeForm({ entry, onSubmitAmount, onCancel }: {
@@ -29,12 +29,10 @@ function IncomeForm({ entry, onSubmitAmount, onCancel }: {
     <form className="flex flex-col gap-4" onSubmit={submit}>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="confirm-income-amount">Importe recibido (€)</Label>
-        <Input
+        <AmountInput
           id="confirm-income-amount"
           className="min-h-11 tabular-nums"
-          inputMode="decimal"
           autoFocus
-          onFocus={(e) => e.currentTarget.select()}
           value={text}
           onChange={(e) => setText(e.target.value)}
           aria-invalid={error !== null}

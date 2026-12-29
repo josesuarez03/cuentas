@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useSpendFromFund } from '@/features/month/hooks/use-pocket-mutations';
 import type { FundView } from '@/features/month/domain/month-view';
+import { AmountInput } from '@/shared/components/amount-input';
 import { Button } from '@/shared/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
 import { Input } from '@/shared/components/ui/input';
@@ -62,10 +63,9 @@ export function FundSpendDialog({ open, onOpenChange, ym, fund }: {
           </DialogHeader>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="fund-spend-amount">Importe (€)</Label>
-            <Input
+            <AmountInput
               id="fund-spend-amount"
               className="min-h-11"
-              inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               aria-invalid={error !== null}

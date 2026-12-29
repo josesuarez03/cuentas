@@ -4,41 +4,45 @@ import { useState } from 'react';
 import type { AccountBalance } from '@/features/wealth/domain/types';
 import { formatAmountInput, parseEuros } from '@/lib/money';
 import { cn } from '@/lib/utils';
+import { AmountInput } from '@/shared/components/amount-input';
 import { Button } from '@/shared/components/ui/button';
-import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/shared/components/ui/sheet';
+import { Switch } from '@/shared/components/ui/switch';
 import { DESKTOP_QUERY, useMediaQuery } from '@/shared/hooks/use-media-query';
 import { useOnline } from '@/shared/hooks/use-online';
 
-const MINUS = '\u2212';
+const LEADING_MINUS = /^\s*[-\u2212]\s*/;
 
-function initialValue(account: AccountBalance): string {
-  const cents = account.estimatedCents ?? account.realCents ?? 0;
-  const text = formatAmountInput(Math.abs(cents));
-  return account.type !== 'credit_card' && cents < 0 ? `${MINUS}${text}` : text;
-}
-
-function BalanceForm({ account, onSave, onDone }: {
+function BalanceForm({ account, saving, onSave, onDone }: {
   account: AccountBalance;
+  saving: boolean;
   onSave: (balanceCents: number) => void;
   onDone: () => void;
 }) {
   const online = useOnline();
-  const [value, setValue] = useState(() => initialValue(account));
-  const [error, setError] = useState<string | null>(null);
   const isCard = account.type === 'credit_card';
+  const initialCents = account.estimatedCents ?? account.realCents ?? 0;
+  const [value, setValue] = useState(() => formatAmountInput(Math.abs(initialCents)));
+  const [overdraft, setOverdraft] = useState(!isCard && initialCents < 0);
+  const [error, setError] = useState<string | null>(null);
+
+  function change(text: string) {
+    // El signo lo lleva el interruptor: un − escrito o pegado lo activa.
+    const negative = !isCard && LEADING_MINUS.test(text);
+    if (negative) setOverdraft(true);
+    setValue(negative ? text.replace(LEADING_MINUS, '') : text);
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = value.trim();
-    const negative = !isCard && /^[-\u2212]/.test(trimmed);
-    const cents = parseEuros(negative ? trimmed.slice(1).trim() : trimmed);
+    const cents = parseEuros(value);
     if (cents === null) {
       setError('Escribe un importe, por ejemplo 1.250,00.');
       return;
     }
-    onSave(isCard || negative ? -cents : cents);
+    // Sin deuda se guarda 0, no −0.
+    onSave((isCard || overdraft) && cents > 0 ? -cents : cents);
     onDone();
   }
 
@@ -46,26 +50,32 @@ function BalanceForm({ account, onSave, onDone }: {
     <form className="flex flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]" onSubmit={submit}>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="balance-amount">{isCard ? 'Lo que debes (€)' : 'Saldo de hoy (€)'}</Label>
-        <Input
+        <AmountInput
           id="balance-amount"
           className="min-h-11"
-          inputMode="text"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => change(e.target.value)}
           aria-invalid={error !== null}
-          aria-describedby={isCard ? undefined : 'balance-hint'}
         />
-        {!isCard && <p id="balance-hint" className="text-[13px] text-ink-muted">Si estás en descubierto, empieza con {MINUS}.</p>}
         {error && <p role="alert" className="text-[13px] text-alerta">{error}</p>}
       </div>
-      <Button type="submit" className="min-h-12 text-base" disabled={!online}>Actualizar saldo</Button>
+      {!isCard && (
+        <Label htmlFor="balance-overdraft" className="flex min-h-11 items-center justify-between gap-3 text-[15px] font-normal">
+          En descubierto
+          <Switch id="balance-overdraft" checked={overdraft} disabled={!online || saving} onCheckedChange={setOverdraft} />
+        </Label>
+      )}
+      <Button type="submit" className="min-h-12 text-base" disabled={!online || saving}>
+        {saving ? 'Guardando…' : 'Actualizar saldo'}
+      </Button>
     </form>
   );
 }
 
-export function UpdateBalanceSheet({ account, open, onOpenChange, onSave }: {
+export function UpdateBalanceSheet({ account, open, saving = false, onOpenChange, onSave }: {
   account: AccountBalance | null;
   open: boolean;
+  saving?: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (balanceCents: number) => void;
 }) {
@@ -80,7 +90,7 @@ export function UpdateBalanceSheet({ account, open, onOpenChange, onSave }: {
           <SheetTitle>Actualizar saldo</SheetTitle>
           <SheetDescription>{account?.name}</SheetDescription>
         </SheetHeader>
-        {account && <BalanceForm key={account.accountId} account={account} onSave={onSave} onDone={() => onOpenChange(false)} />}
+        {account && <BalanceForm key={account.accountId} account={account} saving={saving} onSave={onSave} onDone={() => onOpenChange(false)} />}
       </SheetContent>
     </Sheet>
   );

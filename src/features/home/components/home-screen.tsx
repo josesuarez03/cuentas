@@ -135,6 +135,7 @@ export function HomeScreen() {
             account={balanceFor}
             open={balanceOpen}
             onOpenChange={setBalanceOpen}
+            saving={addSnapshot.isPending}
             onSave={(c) => { if (balanceFor) addSnapshot.mutate({ accountId: balanceFor.accountId, balanceCents: c }); }}
           />
         </>

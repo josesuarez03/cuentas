@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { FundSpendDialog } from './fund-spend-dialog';
 import { LoanForm } from './loan-form';
@@ -42,4 +43,23 @@ it('sin conexión, Gastar de hucha queda desactivado', () => {
   online.useOnline.mockReturnValue(false);
   wrap(<FundSpendDialog open onOpenChange={vi.fn()} ym="2026-10" fund={{ id: 'f1', name: 'Viajes', allocatedCents: 0, balanceCents: 5000 }} />);
   expect(isDisabled('Gastar')).toBe(true);
+});
+
+it('TextField con importe selecciona su contenido al enfocar', async () => {
+  wrap(<LoanForm ym="2026-10" accounts={[{ id: 'a1', name: 'BBVA', type: 'checking' } as never]} onDone={vi.fn()} />);
+  const amount = screen.getByLabelText('Importe (€)') as HTMLInputElement;
+  await userEvent.type(amount, '52,00');
+  await userEvent.tab();
+  await userEvent.click(amount);
+  expect(amount.inputMode).toBe('decimal');
+  expect(amount.value.slice(amount.selectionStart!, amount.selectionEnd!)).toBe('52,00');
+});
+
+it('el importe de Gastar de la hucha se selecciona al enfocar', async () => {
+  wrap(<FundSpendDialog open onOpenChange={vi.fn()} ym="2026-10" fund={{ id: 'f1', name: 'Viajes', allocatedCents: 0, balanceCents: 5000 }} />);
+  const amount = screen.getByLabelText('Importe (€)') as HTMLInputElement;
+  await userEvent.type(amount, '20');
+  await userEvent.tab();
+  await userEvent.click(amount);
+  expect(amount.value.slice(amount.selectionStart!, amount.selectionEnd!)).toBe('20');
 });

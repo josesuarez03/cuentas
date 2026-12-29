@@ -1,11 +1,12 @@
 'use client';
 
 import type { AnyFieldApi } from '@tanstack/react-form';
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ChangeEvent, type ReactNode } from 'react';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { SAVE_ERROR } from '@/features/month/save-error';
 import { parseEuros } from '@/lib/money';
 import { cn } from '@/lib/utils';
+import { AmountInput } from '@/shared/components/amount-input';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
@@ -18,18 +19,18 @@ export function FieldError({ field }: { field: AnyFieldApi }) {
 }
 
 export function TextField({ field, label, inputMode }: { field: AnyFieldApi; label: string; inputMode?: 'decimal' | 'numeric' }) {
+  const props = {
+    id: field.name,
+    className: 'min-h-11',
+    value: field.state.value as string,
+    onChange: (e: ChangeEvent<HTMLInputElement>) => field.handleChange(e.target.value),
+    onBlur: field.handleBlur,
+    'aria-invalid': field.state.meta.errors.length > 0,
+  };
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={field.name}>{label}</Label>
-      <Input
-        id={field.name}
-        className="min-h-11"
-        inputMode={inputMode}
-        value={field.state.value as string}
-        onChange={(e) => field.handleChange(e.target.value)}
-        onBlur={field.handleBlur}
-        aria-invalid={field.state.meta.errors.length > 0}
-      />
+      {inputMode === 'decimal' ? <AmountInput {...props} /> : <Input {...props} inputMode={inputMode} />}
       <FieldError field={field} />
     </div>
   );
