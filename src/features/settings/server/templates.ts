@@ -100,6 +100,7 @@ export async function setRecurringActive(
   db: Db, userId: string, id: string, active: boolean, ym: YearMonth = currentYearMonth(),
 ): Promise<void> {
   await db.transaction(async (tx) => {
+    await lockUser(tx, userId);
     const [row] = await tx.update(s.recurringItems).set({ active })
       .where(and(eq(s.recurringItems.id, id), eq(s.recurringItems.userId, userId)))
       .returning({ id: s.recurringItems.id });
