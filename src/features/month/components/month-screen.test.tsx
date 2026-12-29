@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deletePurchaseAction, getPurchaseAction, updatePurchaseAction } from '@/features/cards/server/actions';
+import { deletePurchaseAction, getPurchaseAction, splitPlanAction, updatePurchaseAction } from '@/features/cards/server/actions';
 import type { Catalog } from '@/features/catalog/server/catalog';
 import { mapEntries, recomputeView, type EntryView } from '@/features/month/domain/month-view';
 import type { MonthResponse } from '@/features/month/hooks/use-month';
@@ -25,7 +25,7 @@ vi.mock('@/features/month/server/actions', () => ({
 }));
 vi.mock('@/features/cards/server/actions', () => ({
   createPurchaseAction: vi.fn(), updatePurchaseAction: vi.fn(), updateInstallmentAmountAction: vi.fn(), deletePurchaseAction: vi.fn(),
-  getPurchaseAction: vi.fn(), convertEntryToPurchaseAction: vi.fn(), convertPurchaseToEntryAction: vi.fn(),
+  getPurchaseAction: vi.fn(), convertEntryToPurchaseAction: vi.fn(), convertPurchaseToEntryAction: vi.fn(), splitPlanAction: vi.fn(),
 }));
 vi.mock('@/features/month/server/loan-actions', () => ({ lendMoneyAction: vi.fn() }));
 vi.mock('@/features/month/server/pocket-actions', () => ({ addPocketExpenseAction: vi.fn(), spendFromFundAction: vi.fn() }));
@@ -341,5 +341,45 @@ describe('MonthScreen: compras con tarjeta', () => {
     expect(deletePurchaseAction).toHaveBeenCalledExactlyOnceWith('p-i1');
     expect(toast.success).toHaveBeenCalledExactlyOnceWith('Zapatillas eliminada.');
     await waitFor(() => expect(document.activeElement).toBe(row('Cena')));
+  });
+});
+
+describe('MonthScreen: desglosar un pago a plazos', () => {
+  beforeEach(() => {
+    server = { ...server, view: mapEntries(server.view, (e) => (
+      e.id === 'e2' ? { ...e, name: 'Tarjeta', origin: 'plan', note: 'Cuota 2 de 3 · BBVA' } : e)) };
+    vi.mocked(splitPlanAction).mockImplementation(async () => {
+      removeOnServer('e2');
+      return { ok: true };
+    });
+  });
+  const openSplit = async () => {
+    await show();
+    await press('Editar Tarjeta');
+    await press('Desglosar en compras');
+    return within(await screen.findByRole('dialog', { name: 'Desglosar Tarjeta' }));
+  };
+
+  it('al cerrarlo sin guardar, el foco vuelve a la fila y se puede abrir otra vez la hoja', async () => {
+    const dialog = await openSplit();
+    await userEvent.click(dialog.getByRole('button', { name: 'Cerrar' }));
+    await waitFor(() => expect(document.activeElement).toBe(row('Tarjeta')));
+    await press('Editar Tarjeta');
+    expect(screen.getByRole('dialog', { name: 'Editar Tarjeta' })).toBeTruthy();
+  });
+
+  it('al guardar refresca los meses, Ajustes y Patrimonio, y el foco pasa a la fila siguiente', async () => {
+    const dialog = await openSplit();
+    seed(['month', '2027-02'], settingsKey, wealthKey);
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Nombre' }), 'Móvil');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Importe de la cuota (€)' }), '20');
+    await userEvent.click(dialog.getByRole('button', { name: 'Desglosar' }));
+    expect(splitPlanAction).toHaveBeenCalledExactlyOnceWith('r1', {
+      accountId: 'visa', parts: [{ name: 'Móvil', categoryId: 'piso', amountCents: 2000 }],
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(row('Tarjeta')).toBeNull();
+    for (const key of [['month', '2027-02'], settingsKey, wealthKey]) expect(invalidated(key)).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(row('Préstamo a Juan')));
   });
 });

@@ -4,6 +4,8 @@ import { addMonths, diffMonths, formatMonthName, type YearMonth } from '@/lib/ye
 /** Día de cobro de una tarjeta que no lo tiene guardado. */
 export const DEFAULT_CHARGE_DAY = 5;
 export const MAX_INSTALLMENTS = 120;
+/** Al desglosar un pago a plazos. */
+export const PARTS_EXCEED = 'Las compras suman más que la cuota.';
 
 export interface ScheduledInstallment { number: number; chargeOn: IsoDate; amountCents: number }
 

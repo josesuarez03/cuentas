@@ -6,8 +6,9 @@ import { toast } from 'sonner';
 import { otherMonthName } from '@/features/cards/domain/schedule';
 import {
   convertEntryToPurchaseAction, convertPurchaseToEntryAction, createPurchaseAction, deletePurchaseAction,
-  getPurchaseAction, updateInstallmentAmountAction, updatePurchaseAction,
+  getPurchaseAction, splitPlanAction, updateInstallmentAmountAction, updatePurchaseAction,
 } from '@/features/cards/server/actions';
+import type { SplitPlanInput } from '@/features/cards/server/convert';
 import type { InstallmentScope, PurchaseDetail, PurchaseInput } from '@/features/cards/server/purchases';
 import { once, runAction, SaveError } from '@/features/month/hooks/use-month';
 import { SAVE_ERROR } from '@/features/month/save-error';
@@ -125,6 +126,12 @@ export function useSaveChargedPurchase(ym: string, purchase: PurchaseDetail) {
     }
     return amount ? updateInstallmentAmountAction(amount.installmentId, amount.amountCents, amount.scope) : { ok: true };
   });
+}
+
+export function useSplitPlan(ym: string) {
+  return usePurchaseMutation(
+    ym, ({ recurringItemId, input }: { recurringItemId: string; input: SplitPlanInput }) => splitPlanAction(recurringItemId, input),
+  );
 }
 
 export function useDeletePurchase(ym: string) {

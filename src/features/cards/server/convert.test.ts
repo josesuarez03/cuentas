@@ -1,13 +1,14 @@
-import { eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { deleteEntry, updateEntry } from '@/features/month/server/edit-entries';
 import { addOneOffEntry, ClosedMonthError, NotFoundError } from '@/features/month/server/entries';
 import { lendMoney } from '@/features/month/server/loans';
 import { ensureMonth } from '@/features/month/server/months';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
-import { convertEntryToPurchase, convertPurchaseToEntry } from './convert';
+import { convertEntryToPurchase, convertPurchaseToEntry, splitPlanIntoPurchases, type SplitPlanInput } from './convert';
 import { createPurchase, type PurchaseInput } from './purchases';
 
 const now = new Date('2027-01-10T12:00:00Z');
@@ -115,5 +116,156 @@ describe('convertPurchaseToEntry', () => {
     const other = await createFixture(db, 'u2');
     const id = await pending();
     await expect(convertPurchaseToEntry(db, other.userId, id, patch(), now)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('splitPlanIntoPurchases', () => {
+  let planId: string;
+  const insertPlan = async (over: Partial<typeof s.recurringItems.$inferInsert> = {}) => {
+    const [plan] = await db.insert(s.recurringItems).values({
+      userId: f.userId, name: 'Tarjeta', kind: 'expense', categoryId: f.categories.tarjeta, accountId: f.accounts.principal,
+      amountCents: 8966, frequency: 'installments', startMonth: '2026-12', installmentsTotal: 3, ...over,
+    }).returning({ id: s.recurringItems.id });
+    return plan.id;
+  };
+  beforeEach(async () => {
+    planId = await insertPlan();
+    // El mes de enero ya existía sin el plan: se rehace.
+    await db.delete(s.months).where(eq(s.months.userId, f.userId));
+    await ensureMonth(db, f.userId, '2026-12');
+    await ensureMonth(db, f.userId, '2027-01');
+  });
+
+  const part = (name: string, amountCents: number, categoryId = f.categories.piso) => ({ name, categoryId, amountCents });
+  const phoneAndChair = () => [part('Móvil', 5000), part('Silla', 2000, f.categories.suscripciones)];
+  const split = (parts: SplitPlanInput['parts'] = phoneAndChair(), accountId = f.accounts.tarjeta) =>
+    splitPlanIntoPurchases(db, f.userId, planId, { accountId, parts }, '2027-01');
+  /** Partidas del plan y de sus compras en el mes: [nombre, número de cuota, importe]. */
+  const inMonth = async (ym: string) => (await db.select({ entry: s.entries }).from(s.entries)
+    .innerJoin(s.months, eq(s.entries.monthId, s.months.id)).where(eq(s.months.yearMonth, ym))
+    .orderBy(asc(s.entries.name)))
+    .filter(({ entry }) => entry.cardInstallmentId !== null || entry.recurringItemId === planId)
+    .map(({ entry }) => [entry.name, entry.installmentNumber, entry.amountCents]);
+  const planEntry = async (ym: string) => {
+    const [row] = await db.select({ id: s.entries.id }).from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+      .where(and(eq(s.months.yearMonth, ym), eq(s.entries.recurringItemId, planId)));
+    return row.id;
+  };
+  const editPlanEntry = async (ym: string, amountCents: number) => updateEntry(db, f.userId, await planEntry(ym), {
+    name: 'Tarjeta', amountCents, categoryId: f.categories.tarjeta, accountId: f.accounts.principal,
+  });
+  const installmentsOf = (name: string) => db.select({
+    number: s.cardInstallments.number, chargeOn: s.cardInstallments.chargeOn,
+    amountCents: s.cardInstallments.amountCents, assumedPaid: s.cardInstallments.assumedPaid,
+  }).from(s.cardInstallments).innerJoin(s.cardPurchases, eq(s.cardInstallments.purchaseId, s.cardPurchases.id))
+    .where(eq(s.cardPurchases.name, name)).orderBy(asc(s.cardInstallments.number));
+  const isActive = async () => (await db.select().from(s.recurringItems).where(eq(s.recurringItems.id, planId)))[0].active;
+  /** Comprueba que un rechazo no ha dejado nada a medias. */
+  const expectUntouched = async () => {
+    expect(await purchases()).toEqual([]);
+    expect(await inMonth('2027-01')).toEqual([['Tarjeta', 2, 8966]]);
+  };
+
+  it('sustituye el plan por sus compras y «Sin desglosar», con el mismo total y número de cuota', async () => {
+    await split();
+    expect(await inMonth('2027-01')).toEqual([['Móvil', 2, 5000], ['Silla', 2, 2000], ['Sin desglosar', 2, 1966]]);
+    await ensureMonth(db, f.userId, '2027-02');
+    expect(await inMonth('2027-02')).toEqual([['Móvil', 3, 5000], ['Silla', 3, 2000], ['Sin desglosar', 3, 1966]]);
+    await ensureMonth(db, f.userId, '2027-03');
+    expect(await inMonth('2027-03')).toEqual([]);
+
+    const saved = await db.select().from(s.cardPurchases).orderBy(asc(s.cardPurchases.name));
+    expect(saved.map((p) => [p.name, p.categoryId])).toEqual([
+      ['Móvil', f.categories.piso], ['Silla', f.categories.suscripciones], ['Sin desglosar', f.categories.tarjeta],
+    ]);
+    for (const p of saved) {
+      expect(p).toMatchObject({ accountId: f.accounts.tarjeta, purchaseDate: '2026-12-05', installmentsTotal: 3, debtIncluded: true });
+    }
+  });
+
+  it('los meses pasados, aunque estén abiertos, conservan su partida y su cuota se da por pagada', async () => {
+    const before = await planEntry('2026-12');
+    await split();
+    expect(await inMonth('2026-12')).toEqual([['Tarjeta', 1, 8966]]);
+    expect(await planEntry('2026-12')).toBe(before);
+    expect(await isActive()).toBe(false);
+    expect(await installmentsOf('Móvil')).toEqual([
+      { number: 1, chargeOn: '2026-12-05', amountCents: 5000, assumedPaid: true },
+      { number: 2, chargeOn: '2027-01-05', amountCents: 5000, assumedPaid: false },
+      { number: 3, chargeOn: '2027-02-05', amountCents: 5000, assumedPaid: false },
+    ]);
+  });
+
+  it('también lo sustituye en el mes siguiente si ya está preparado', async () => {
+    await ensureMonth(db, f.userId, '2027-02');
+    await split();
+    expect(await inMonth('2027-02')).toEqual([['Móvil', 3, 5000], ['Silla', 3, 2000], ['Sin desglosar', 3, 1966]]);
+  });
+
+  it('si suman justo la cuota, no hay «Sin desglosar»', async () => {
+    await split([part('Móvil', 5000), part('Silla', 3966)]);
+    expect((await purchases()).map((p) => p.name).sort()).toEqual(['Móvil', 'Silla']);
+  });
+
+  it('con el importe de enero subido a mano, enero conserva su total y los demás el suyo', async () => {
+    await editPlanEntry('2027-01', 9500);
+    await split([part('Móvil', 5000), part('Silla', 3966)]);
+    expect(await inMonth('2027-01')).toEqual([['Móvil', 2, 5000], ['Silla', 2, 3966], ['Sin desglosar', 2, 534]]);
+    await ensureMonth(db, f.userId, '2027-02');
+    expect(await inMonth('2027-02')).toEqual([['Móvil', 3, 5000], ['Silla', 3, 3966]]);
+  });
+
+  it('con el importe de enero bajado a mano, enero conserva su total y los demás el suyo', async () => {
+    await editPlanEntry('2027-01', 6000);
+    await split();
+    expect(await inMonth('2027-01')).toEqual([['Móvil', 2, 5000], ['Silla', 2, 1000]]);
+    await ensureMonth(db, f.userId, '2027-02');
+    expect(await inMonth('2027-02')).toEqual([['Móvil', 3, 5000], ['Silla', 3, 2000], ['Sin desglosar', 3, 1966]]);
+  });
+
+  it('si la cuota de enero se había eliminado, no vuelve', async () => {
+    await deleteEntry(db, f.userId, await planEntry('2027-01'), 'month');
+    await split();
+    expect(await inMonth('2027-01')).toEqual([]);
+    expect((await installmentsOf('Móvil')).map((i) => i.assumedPaid)).toEqual([true, true, false]);
+  });
+
+  it('rechaza partes que suman más, importes no válidos o ninguna parte', async () => {
+    await expect(split([part('Móvil', 8000), part('Silla', 967)])).rejects.toThrow(new RangeError('Las compras suman más que la cuota.'));
+    for (const parts of [[], [part('Móvil', 0)], [part('Móvil', -1)], [part('Móvil', 10.5)]]) {
+      await expect(split(parts)).rejects.toBeInstanceOf(RangeError);
+    }
+    await expectUntouched();
+    expect(await isActive()).toBe(true);
+  });
+
+  it('desglosar dos veces falla la segunda, sin duplicar', async () => {
+    const results = await Promise.allSettled([split(), split()]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    await expect(split()).rejects.toThrow(new RangeError('Este pago a plazos ya no está activo.'));
+    expect(await purchases()).toHaveLength(3);
+  });
+
+  it('rechaza lo que no es un gasto a plazos, y un plan terminado', async () => {
+    const monthly = splitPlanIntoPurchases(db, f.userId, f.items.gas, { accountId: f.accounts.tarjeta, parts: phoneAndChair() }, '2027-01');
+    await expect(monthly).rejects.toThrow(new RangeError('Solo un gasto a plazos se puede desglosar en compras.'));
+    const income = await insertPlan({ kind: 'income', categoryId: f.categories.ingresos });
+    await expect(splitPlanIntoPurchases(db, f.userId, income, { accountId: f.accounts.tarjeta, parts: phoneAndChair() }, '2027-01'))
+      .rejects.toBeInstanceOf(RangeError);
+    await expect(splitPlanIntoPurchases(db, f.userId, planId, { accountId: f.accounts.tarjeta, parts: phoneAndChair() }, '2027-03'))
+      .rejects.toThrow(new RangeError('Este pago a plazos ya ha terminado.'));
+    await expectUntouched();
+  });
+
+  it('rechaza planes, tarjetas y categorías ajenos, y cuentas o categorías que no valen', async () => {
+    const other = await createFixture(db, 'u2');
+    await expect(splitPlanIntoPurchases(db, other.userId, planId, {
+      accountId: other.accounts.tarjeta, parts: [part('Móvil', 5000, other.categories.piso)],
+    }, '2027-01')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(split(phoneAndChair(), other.accounts.tarjeta)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(split([...phoneAndChair(), part('Mesa', 100, other.categories.piso)])).rejects.toBeInstanceOf(NotFoundError);
+    await expect(split(phoneAndChair(), f.accounts.principal)).rejects.toThrow(new RangeError('Elige una tarjeta.'));
+    await expect(split([part('Móvil', 5000, f.categories.ingresos)])).rejects.toBeInstanceOf(RangeError);
+    await expectUntouched();
   });
 });

@@ -1,10 +1,11 @@
 'use client';
 
 import { useForm } from '@tanstack/react-form';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CARD_DESCRIPTION, chargeDayOf, PurchaseFields, termsProblem, todayTerms, toPurchaseInput,
 } from '@/features/cards/components/purchase-fields';
+import { SplitPlanDialog } from '@/features/cards/components/split-plan-dialog';
 import { isDateError } from '@/features/cards/domain/date-error';
 import { useConvertEntryToPurchase } from '@/features/cards/hooks/use-purchases';
 import type { Catalog } from '@/features/catalog/server/catalog';
@@ -151,25 +152,54 @@ export function EditEntrySheet({ open, entry, catalog, ym, onOpenChange, onSave,
 }) {
   const online = useOnline();
   const [cardChosen, setCardChosen] = useState(false);
+  const [splitting, setSplitting] = useState(false);
+  // Al desmontarse la hoja hace falta el valor actual, no el del último render.
+  const toSplit = useRef(false);
+  const split = (next: boolean) => {
+    toSplit.current = next;
+    setSplitting(next);
+  };
   return (
-    <FormSheet
-      open={open}
-      title={entry.locked ? entry.name : `Editar ${entry.name}`}
-      description={cardChosen ? CARD_DESCRIPTION : describe(entry)}
-      onOpenChange={onOpenChange}
-      onCloseAutoFocus={onCloseAutoFocus}
-    >
-      {!entry.locked && (
-        <EditEntryForm
-          key={entry.id} entry={entry} catalog={catalog} ym={ym}
-          onSave={onSave} onClose={() => onOpenChange(false)} onCardChosen={setCardChosen}
-        />
-      )}
-      {entry.deletable && (
-        <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
-          Eliminar
-        </Button>
-      )}
-    </FormSheet>
+    <>
+      <FormSheet
+        open={open && !splitting}
+        title={entry.locked ? entry.name : `Editar ${entry.name}`}
+        description={cardChosen ? CARD_DESCRIPTION : describe(entry)}
+        onOpenChange={onOpenChange}
+        onCloseAutoFocus={(event) => {
+          // Si se ha abierto el desglose, el foco es suyo.
+          if (toSplit.current) event.preventDefault();
+          else onCloseAutoFocus?.(event);
+        }}
+      >
+        {!entry.locked && (
+          <EditEntryForm
+            key={entry.id} entry={entry} catalog={catalog} ym={ym}
+            onSave={onSave} onClose={() => onOpenChange(false)} onCardChosen={setCardChosen}
+          />
+        )}
+        {entry.origin === 'plan' && entry.kind === 'expense' && (
+          <Button variant="outline" className="min-h-12 text-base" disabled={!online} onClick={() => { if (open) split(true); }}>
+            Desglosar en compras
+          </Button>
+        )}
+        {entry.deletable && (
+          <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
+            Eliminar
+          </Button>
+        )}
+      </FormSheet>
+      <SplitPlanDialog
+        open={open && splitting}
+        entry={entry}
+        catalog={catalog}
+        ym={ym}
+        onOpenChange={() => {
+          split(false);
+          onOpenChange(false);
+        }}
+        onCloseAutoFocus={onCloseAutoFocus}
+      />
+    </>
   );
 }

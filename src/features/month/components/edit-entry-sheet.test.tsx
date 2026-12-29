@@ -286,3 +286,35 @@ describe('EditEntrySheet: pasar un puntual a la tarjeta', () => {
     expect(onSave).toHaveBeenCalledOnce();
   });
 });
+
+describe('desglosar un pago a plazos', () => {
+  const plan = entryView({ ...gym, name: 'Tarjeta', origin: 'plan', recurringItemId: 'r1' });
+
+  it('«Desglosar en compras» solo sale en un gasto a plazos', () => {
+    const { change } = show(plan);
+    expect(button('Desglosar en compras')).toBeTruthy();
+    for (const other of [
+      gym, loan, entryView({ ...gym, origin: 'recurring', recurringItemId: 'r1' }),
+      entryView({ ...plan, kind: 'income', categoryId: 'ingresos' }),
+    ]) {
+      change(other);
+      expect(screen.queryByRole('button', { name: 'Desglosar en compras' })).toBeNull();
+    }
+  });
+
+  it('abre el desglose en lugar de la hoja y, al cerrarlo, se cierra todo', async () => {
+    const { onOpenChange } = show(plan);
+    await userEvent.click(button('Desglosar en compras'));
+    expect(screen.getByRole('dialog', { name: 'Desglosar Tarjeta' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Editar Tarjeta' })).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await userEvent.click(button('Cerrar'));
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it('sin conexión no se puede abrir', () => {
+    online.useOnline.mockReturnValue(false);
+    show(plan);
+    expect(button('Desglosar en compras').disabled).toBe(true);
+  });
+});

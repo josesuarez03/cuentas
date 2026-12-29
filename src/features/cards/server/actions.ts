@@ -8,7 +8,7 @@ import { toResult, type ActionResult } from '@/features/month/server/action-resu
 import type { EntryPatch } from '@/features/month/server/edit-entries';
 import { NotFoundError } from '@/features/month/server/entries';
 import { MAX_INSTALLMENTS } from '../domain/schedule';
-import { convertEntryToPurchase, convertPurchaseToEntry } from './convert';
+import { convertEntryToPurchase, convertPurchaseToEntry, splitPlanIntoPurchases, type SplitPlanInput } from './convert';
 import {
   createPurchase, deletePurchase, getPurchase, updateInstallmentAmount, updatePurchase,
   type InstallmentScope, type PurchaseDetail, type PurchaseInput,
@@ -30,6 +30,15 @@ const entrySchema = z.object({
   categoryId: z.uuid(),
   accountId: z.uuid(),
   amountCents: cents,
+});
+
+const splitSchema = z.object({
+  accountId: z.uuid(),
+  parts: z.array(z.object({
+    name: z.string().trim().min(1).max(80),
+    categoryId: z.uuid(),
+    amountCents: positiveCents,
+  })).min(1),
 });
 
 /** Lo inesperado se lanza: quien la llama lo trata como un fallo al cargar, no al guardar. */
@@ -117,6 +126,18 @@ export async function convertPurchaseToEntryAction(purchaseId: string, patch: En
   if (!parsed.success) return { ok: false, error: 'Revisa los datos de la partida.' };
   try {
     await convertPurchaseToEntry(db, user.id, parsed.data.purchaseId, parsed.data.patch);
+    return { ok: true };
+  } catch (error) {
+    return toResult(error);
+  }
+}
+
+export async function splitPlanAction(recurringItemId: string, input: SplitPlanInput): Promise<ActionResult> {
+  const user = await requireUser();
+  const parsed = z.object({ recurringItemId: z.uuid(), input: splitSchema }).safeParse({ recurringItemId, input });
+  if (!parsed.success) return { ok: false, error: 'Revisa los datos de las compras.' };
+  try {
+    await splitPlanIntoPurchases(db, user.id, parsed.data.recurringItemId, parsed.data.input);
     return { ok: true };
   } catch (error) {
     return toResult(error);
