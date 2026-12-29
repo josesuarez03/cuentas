@@ -29,4 +29,4 @@ Cada uno con su diseño y su plan:
 - **Nómina y patrimonio**, incluida la doble suma si se actualiza el saldo antes de confirmar la nómina.
 - **Monedas**: dólares y bolívares.
 - **Login** con email y contraseña.
-- **Asistente**: el punto 2 de esta lista. Va el último.
+- **Asistente**: la sección 2. Va el último.

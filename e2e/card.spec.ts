@@ -38,6 +38,7 @@ async function fillExpense(page: Page, expense: { name: string; amount: string; 
 test('deslizar una recurrente y eliminarla solo este mes', async ({ page }) => {
   await page.goto('/mes');
   await group(page, 'Suscripciones').click();
+  await expect(row(page, 'Gym')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Eliminar' })).toHaveCount(0); // oculto hasta deslizar
   await swipeLeft(page, 'Gym');
   await page.getByRole('button', { name: 'Eliminar' }).click();

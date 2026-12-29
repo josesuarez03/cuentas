@@ -96,6 +96,7 @@ function ReactivateDialog({ item, open, onOpenChange, onReactivate }: {
 const switchId = (item: SettingsRecurring) => `activa-${item.id}`;
 
 function ActiveSwitch({ item, setActive }: { item: SettingsRecurring; setActive: ReturnType<typeof useSetActive> }) {
+  const online = useOnline();
   const [asking, setAsking] = useState(false);
   return (
     <span className="inline-flex min-h-11 min-w-11 items-center justify-center">
@@ -103,7 +104,7 @@ function ActiveSwitch({ item, setActive }: { item: SettingsRecurring; setActive:
         id={switchId(item)}
         aria-label={`Activa: ${item.name}`}
         checked={item.active}
-        disabled={setActive.isPending}
+        disabled={!online || setActive.isPending}
         className="after:-inset-y-3.5"
         onCheckedChange={(active) => {
           if (active && item.frequency === 'installments') setAsking(true);
@@ -137,6 +138,7 @@ function PurchaseLink({ row, ...props }: { row: RecurringRow } & Omit<React.Comp
 }
 
 function OpenCell({ row }: { row: RecurringRow }) {
+  const online = useOnline();
   const onEdit = useContext(EditContext);
   const { item } = row;
   if (!item) {
@@ -147,7 +149,10 @@ function OpenCell({ row }: { row: RecurringRow }) {
     );
   }
   return (
-    <Button id={item.id} variant="ghost" className="min-h-11 text-[15px]" aria-label={`Editar ${item.name}`} onClick={() => onEdit(item)}>
+    <Button
+      id={item.id} variant="ghost" className="min-h-11 text-[15px]" disabled={!online}
+      aria-label={`Editar ${item.name}`} onClick={() => onEdit(item)}
+    >
       Editar
     </Button>
   );
@@ -245,6 +250,7 @@ const columns = helper.columns([
 ]);
 
 export function RecurringSection({ settings }: { settings: SettingsView }) {
+  const online = useOnline();
   const desktop = useMediaQuery(DESKTOP_QUERY);
   const { item, add, edit, sheet, formKey } = useEditor<SettingsRecurring>(ADD_ID);
   const [tab, setTab] = useState<Tab>('recurring');
@@ -259,7 +265,7 @@ export function RecurringSection({ settings }: { settings: SettingsView }) {
       id="ajustes-recurrentes"
       title="Recurrentes"
       description="Las altas y los cambios de importe valen ya para este mes; las bajas, desde el mes que viene."
-      action={<Button id={ADD_ID} variant="outline" className="min-h-11 text-[15px]" onClick={add}>Añadir partida</Button>}
+      action={<Button id={ADD_ID} variant="outline" className="min-h-11 text-[15px]" disabled={!online} onClick={add}>Añadir partida</Button>}
     >
       <EditContext.Provider value={edit}>
         <ToggleGroup

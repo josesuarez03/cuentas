@@ -38,16 +38,17 @@ export function SettingsScreen({ vapidPublicKey }: { vapidPublicKey: string | nu
       )}
       {data && (
         <>
-          <fieldset disabled={!online} className="m-0 flex min-w-0 flex-col gap-8 border-0 p-0">
-            <SwipeGroup>
-              <RecurringSection settings={data} />
+          <SwipeGroup>
+            {/* Fuera del `fieldset`: sin conexión se puede filtrar y buscar, y ella desactiva lo que guarda. */}
+            <RecurringSection settings={data} />
+            <fieldset disabled={!online} className="m-0 flex min-w-0 flex-col gap-8 border-0 p-0">
               <AccountsSection accounts={data.accounts} />
               <CategoriesSection categories={data.categories} />
               <PocketsFundsSection settings={data} />
-            </SwipeGroup>
-            <SplitSection accounts={data.accounts} />
-            <NotificationsSection preferences={data.preferences} vapidPublicKey={vapidPublicKey} />
-          </fieldset>
+              <SplitSection accounts={data.accounts} />
+              <NotificationsSection preferences={data.preferences} vapidPublicKey={vapidPublicKey} />
+            </fieldset>
+          </SwipeGroup>
           <SettingsSection id="ajustes-tema" title="Tema">
             <div className="py-3"><ThemeControl /></div>
           </SettingsSection>
