@@ -30,6 +30,7 @@ vi.mock('next/headers', () => ({
 const { db } = await import('@/db');
 const { auth } = await import('../auth');
 const { completeCodeAction, loginAction, requestCodeAction } = await import('./actions');
+const { isKnownDevice } = await import('./devices');
 const { setPasswordFor } = await import('./password');
 
 const EMAIL = 'ana@e2e.test';
@@ -295,6 +296,23 @@ describe('cambiar la contraseña', () => {
     expect(sessions[0].id).not.toBe(old.id);
     expect(await loginAction({ email: EMAIL, password: PASSWORD })).toEqual(BAD_LOGIN);
     expect(await loginAction({ email: EMAIL, password: OTHER })).toEqual({ ok: true });
+  });
+
+  it('olvida los dispositivos conocidos de esa cuenta, menos el que la cambia', async () => {
+    await setPasswordFor(db, { email: 'luis@e2e.test', name: 'Luis', password: PASSWORD });
+    h.device = 'movil-luis';
+    await loginAction({ email: 'luis@e2e.test', password: PASSWORD });
+    h.device = 'movil-b';
+    await signup();
+    h.device = 'movil-a';
+    await loginAction({ email: EMAIL, password: PASSWORD });
+    expect(await isKnownDevice(db, EMAIL, 'movil-b')).toBe(true);
+    wait(2 * MINUTE);
+    const code = await askCode('reset');
+    expect(await completeCodeAction({ mode: 'reset', email: EMAIL, code, password: OTHER })).toEqual({ ok: true });
+    expect(await isKnownDevice(db, EMAIL, 'movil-b')).toBe(false);
+    expect(await isKnownDevice(db, EMAIL, 'movil-a')).toBe(true);
+    expect(await isKnownDevice(db, 'luis@e2e.test', 'movil-luis')).toBe(true);
   });
 
   it('sin cuenta no envía correo ni la crea, tampoco con un código válido de registro', async () => {

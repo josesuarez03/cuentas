@@ -66,7 +66,7 @@ async function signIn(email: string, password: string, client: Client): Promise<
   }
   if (!kept) return false;
   try {
-    await rememberDevice(db, session.user.id, client.deviceId);
+    await rememberDevice(db, session.token, client.deviceId);
     await clearFailures(db, email, client.deviceId);
   } catch (error) {
     logError('No se ha podido recordar el dispositivo:', error); // ya ha entrado: no es un fallo para el usuario
@@ -163,7 +163,7 @@ export async function refreshSessionAction(): Promise<void> {
     const current = await auth.api.getSession({ headers: requestHeaders, query: { disableRefresh: true } });
     if (!current || !isAllowedEmail(current.user.email)) return;
     const session = await auth.api.getSession({ headers: requestHeaders });
-    if (session) await rememberDevice(db, session.user.id, (await getClient()).deviceId);
+    if (session) await rememberDevice(db, session.session.token, (await getClient()).deviceId);
   } catch (error) {
     logError('Error al renovar la sesión:', error);
   }

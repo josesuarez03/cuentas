@@ -140,7 +140,8 @@ describe('límites de envío', () => {
   });
   it('el undécimo del día por email no sale desde uno no conocido; el conocido sí puede', async () => {
     await db.insert(s.user).values({ id: 'ana', name: 'Ana', email: EMAIL });
-    await rememberDevice(db, 'ana', A.deviceId);
+    await db.insert(s.session).values({ id: 's1', token: 'sesion-ana', userId: 'ana', expiresAt: new Date('2027-01-01') });
+    await rememberDevice(db, 'sesion-ana', A.deviceId);
     await issue(A, NOW); // el envío del conocido no gasta el cupo diario
     for (let i = 0; i < 10; i++) await issue({ deviceId: `d${i}`, ip: `198.51.100.${i}` }, at(i * HOUR));
     expect((await issueCode(db, EMAIL, B, at(10 * HOUR))).ok).toBe(false);
@@ -164,7 +165,8 @@ describe('discardCode', () => {
 describe('pruneAuthRows', () => {
   it('borra códigos y fallos de hace más de 2 días y conserva lo demás', async () => {
     await db.insert(s.user).values({ id: 'ana', name: 'Ana', email: EMAIL });
-    await rememberDevice(db, 'ana', A.deviceId);
+    await db.insert(s.session).values({ id: 's1', token: 'sesion-ana', userId: 'ana', expiresAt: new Date('2027-01-01') });
+    await rememberDevice(db, 'sesion-ana', A.deviceId);
     for (const [client, when] of [[A, at(-2 * DAY - SECOND)], [B, at(-2 * DAY + SECOND)]] as const) {
       await issue(client, when);
       await recordFailure(db, EMAIL, client, when);

@@ -73,7 +73,7 @@ Muestra el email y las formas de entrar que tiene la cuenta (contraseña, Google
 - Dispositivo conocido: aquel en el que ya se ha entrado con éxito en esa cuenta. Tiene además su propio cupo de códigos (5 por hora), así nadie que solo sepa tu email puede dejarte fuera de tu móvil.
 - Los límites se guardan en la base de datos, porque en Vercel la memoria no se comparte.
 - **Riesgo aceptado:** un ataque continuo podría impedir durante un día entrar con contraseña desde un dispositivo nuevo; queda Google desde el navegador. Con 30 intentos de código al día como máximo, acertar uno tras un año entero de ataque ronda el 1 %, con avisos constantes en el correo.
-- Cambiar la contraseña cierra las demás sesiones de la cuenta.
+- Cambiar la contraseña cierra las demás sesiones de la cuenta y olvida sus dispositivos conocidos, menos el que la cambia.
 
 ### 4.3 Sesión (D)
 - Caduca a los **60 días sin usar la app** y se renueva al usarla, como mucho una vez al día. No hay tope fijo.

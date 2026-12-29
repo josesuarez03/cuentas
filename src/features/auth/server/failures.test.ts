@@ -20,7 +20,8 @@ beforeEach(async () => {
   vi.stubEnv('BETTER_AUTH_SECRET', 'secreto-de-prueba');
   db = await createTestDb();
   await db.insert(s.user).values({ id: 'ana', name: 'Ana', email: EMAIL });
-  await rememberDevice(db, 'ana', KNOWN.deviceId);
+  await db.insert(s.session).values({ id: 's1', token: 'sesion-ana', userId: 'ana', expiresAt: new Date('2027-01-01') });
+  await rememberDevice(db, 'sesion-ana', KNOWN.deviceId);
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -65,7 +66,7 @@ describe('bloqueo por fallos', () => {
   });
   it('dos dispositivos conocidos no comparten la cuenta', async () => {
     const tablet = client('tableta-de-ana');
-    await rememberDevice(db, 'ana', tablet.deviceId);
+    await rememberDevice(db, 'sesion-ana', tablet.deviceId);
     await fail(5, KNOWN);
     expect(await isLocked(db, EMAIL, tablet, at(5 * MINUTE))).toBe(false);
   });

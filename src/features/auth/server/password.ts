@@ -41,7 +41,8 @@ export async function keepSessionIfUnchanged(db: Db, input: { email: string; has
 }
 
 /**
- * Pone o sustituye la contraseña y cierra todas las sesiones. Con `name`, crea la cuenta si falta; sin él, falla.
+ * Pone o sustituye la contraseña, cierra todas las sesiones y olvida los dispositivos conocidos. Con `name`, crea la
+ * cuenta si falta; sin él, falla.
  * Quien llama ya ha comprobado la lista de emails y el código.
  */
 export async function setPasswordFor(
@@ -71,7 +72,9 @@ export async function setPasswordFor(
       // Better Auth solo encuentra la credencial si accountId es el id del usuario.
       await tx.insert(s.account).values({ id: randomUUID(), accountId: userId, providerId: 'credential', userId, password });
     }
+    // En este orden: `rememberDevice` bloquea la sesión antes de apuntar el dispositivo.
     await tx.delete(s.session).where(eq(s.session.userId, userId));
+    await tx.delete(s.authDevices).where(eq(s.authDevices.userId, userId));
     return { userId };
   });
 }

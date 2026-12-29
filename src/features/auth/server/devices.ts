@@ -13,6 +13,13 @@ export async function isKnownDevice(db: Db, email: string, deviceId: string): Pr
   return rows.length > 0;
 }
 
-export async function rememberDevice(db: Db, userId: string, deviceId: string): Promise<void> {
-  await db.insert(s.authDevices).values({ userId, deviceHash: keyed('device', deviceId) }).onConflictDoNothing();
+/**
+ * Solo si la sesión sigue abierta. Bloquear su fila hace esperar a un cambio de contraseña simultáneo (o esperarlo a
+ * él): así un dispositivo que acaba de olvidarse no se vuelve a recordar.
+ */
+export async function rememberDevice(db: Db, sessionToken: string, deviceId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [open] = await tx.select({ userId: s.session.userId }).from(s.session).where(eq(s.session.token, sessionToken)).for('share');
+    if (open) await tx.insert(s.authDevices).values({ userId: open.userId, deviceHash: keyed('device', deviceId) }).onConflictDoNothing();
+  });
 }
