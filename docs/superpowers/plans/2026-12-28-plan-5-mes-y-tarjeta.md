@@ -391,14 +391,14 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 
 **Interfaces — Produces:** `splitPlanIntoPurchases(db, userId, recurringItemId, input: { accountId: string; parts: { name: string; categoryId: string; amountCents: number }[] }, current?: YearMonth): Promise<void>` y su acción.
 
-- [ ] **Step 1: Pruebas que fallan** (plan «Tarjeta» de 8966 × 3, empieza en `2026-12`, actual `2027-01`)
+- [x] **Step 1: Pruebas que fallan** (plan «Tarjeta» de 8966 × 3, empieza en `2026-12`, actual `2027-01`)
   - Partes Móvil 5000 y Silla 2000 → tres compras: las dos y «Sin desglosar» de 1966 con la categoría del plan. Enero suma 8966 con «Cuota 2 de 3»; al generar febrero, «Cuota 3 de 3».
   - Diciembre conserva su partida original; la recurrente queda inactiva; las cuotas 1 son `assumedPaid`; todas llevan `debtIncluded: true`.
   - Partes que suman más de 8966 → `RangeError('Las compras suman más que la cuota.')`. Sin partes, o recurrente que no es a cuotas → `RangeError`. Plan ajeno → `NotFoundError`.
   - El diálogo muestra «Sin desglosar: 19,66 €» y se actualiza al escribir. El botón «Desglosar en compras» solo aparece con `origin === 'plan'`.
-- [ ] **Step 2:** `pnpm test src/features/cards` → FAIL.
-- [ ] **Step 3:** Implementa en una transacción. La cuota `n` se cobra en `addMonths(startMonth, n - 1)` el `chargeDay` de la tarjeta; `purchaseDate` = primer cobro.
-- [ ] **Step 4:** `pnpm test` → PASS. Commit `feat: desglosar un pago a plazos en compras`.
+- [x] **Step 2:** `pnpm test src/features/cards` → FAIL.
+- [x] **Step 3:** Implementa en una transacción. La cuota `n` se cobra en `addMonths(startMonth, n - 1)` el `chargeDay` de la tarjeta; `purchaseDate` = día de cobro del mes anterior al primer cobro (con la del primer cobro, `chargeOnFor` daría el mes siguiente).
+- [x] **Step 4:** `pnpm test` → PASS. Commit `feat: desglosar un pago a plazos en compras`.
 
 ---
 
