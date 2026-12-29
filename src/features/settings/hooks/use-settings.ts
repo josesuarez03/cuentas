@@ -26,15 +26,22 @@ export function useSettings() {
 }
 
 /** Ejecuta una acción de Ajustes; si va bien, refresca ajustes, meses y patrimonio. */
-export function useSettingsAction<V>(action: (v: V) => Promise<ActionResult>) {
+export function useSettingsAction<V>(
+  action: (v: V) => Promise<ActionResult>,
+  { onSaved, onError }: { onSaved?: (v: V) => void; onError?: (error: Error) => void } = {},
+) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: V) => runAction(() => action(v)),
-    onSuccess: () => Promise.all([
-      qc.invalidateQueries({ queryKey: settingsKey }),
-      qc.invalidateQueries({ queryKey: ['month'] }),
-      qc.invalidateQueries({ queryKey: wealthKey }),
-    ]),
+    onSuccess: (_result, v) => {
+      onSaved?.(v);
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: settingsKey }),
+        qc.invalidateQueries({ queryKey: ['month'] }),
+        qc.invalidateQueries({ queryKey: wealthKey }),
+      ]);
+    },
+    onError,
   });
 }
 

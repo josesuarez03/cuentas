@@ -1,6 +1,7 @@
 'use client';
 
 import { useSettings } from '@/features/settings/hooks/use-settings';
+import { SwipeGroup } from '@/shared/components/swipe-row';
 import { Button } from '@/shared/components/ui/button';
 import { Skeleton } from '@/shared/components/ui/skeleton';
 import { useOnline } from '@/shared/hooks/use-online';
@@ -37,10 +38,12 @@ export function SettingsScreen({ vapidPublicKey }: { vapidPublicKey: string | nu
       {data && (
         <>
           <fieldset disabled={!online} className="m-0 flex min-w-0 flex-col gap-8 border-0 p-0">
-            <RecurringSection settings={data} />
-            <AccountsSection accounts={data.accounts} />
-            <CategoriesSection categories={data.categories} />
-            <PocketsFundsSection settings={data} />
+            <SwipeGroup>
+              <RecurringSection settings={data} />
+              <AccountsSection accounts={data.accounts} />
+              <CategoriesSection categories={data.categories} />
+              <PocketsFundsSection settings={data} />
+            </SwipeGroup>
             <SplitSection accounts={data.accounts} />
             <NotificationsSection preferences={data.preferences} vapidPublicKey={vapidPublicKey} />
           </fieldset>

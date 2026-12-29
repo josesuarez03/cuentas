@@ -1,21 +1,21 @@
 'use client';
 
 import { useForm } from '@tanstack/react-form';
-import { useState } from 'react';
-import { FieldError, SelectField, TextField } from '@/features/month/components/form-fields';
+import { BusyForm, FieldError, SelectField, SubmitButton, TextField } from '@/features/month/components/form-fields';
+import { useSheetMutation } from '@/features/month/hooks/use-sheet-mutation';
 import { formatAmountInput, parseEuros } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { currentYearMonth, formatMonthNameOnly } from '@/lib/year-month';
 import { recurringInputSchema, type RecurringInput } from '@/features/settings/domain/recurring-schema';
 import { FREQUENCY_LABEL } from '@/features/settings/domain/recurring-view';
 import type { Frequency, SettingsRecurring, SettingsView } from '@/features/settings/domain/types';
-import { useSettingsAction } from '@/features/settings/hooks/use-settings';
 import { createRecurringAction, updateRecurringAction } from '@/features/settings/server/templates-actions';
-import { Button } from '@/shared/components/ui/button';
+import { focusSheet } from '@/shared/components/form-sheet';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
 import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/components/ui/toggle-group';
+import { useOnline } from '@/shared/hooks/use-online';
 
 type Kind = 'expense' | 'income';
 const KIND_LABEL: Record<Kind, string> = { expense: 'Gasto', income: 'Ingreso' };
@@ -90,9 +90,8 @@ function toInput(v: FormValues): { input: RecurringInput } | { errors: Partial<R
 }
 
 function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | null; settings: SettingsView; onDone: () => void }) {
-  const create = useSettingsAction(createRecurringAction);
-  const update = useSettingsAction((v: RecurringInput) => updateRecurringAction(item?.id ?? '', v));
-  const [error, setError] = useState<string | null>(null);
+  const online = useOnline();
+  const { save, error, busy } = useSheetMutation((v: RecurringInput) => (item ? updateRecurringAction(item.id, v) : createRecurringAction(v)));
 
   const form = useForm({
     defaultValues: {
@@ -115,16 +114,8 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
       },
     },
     onSubmit: async ({ value }) => {
-      setError(null);
       const result = toInput(value);
-      if ('errors' in result) return;
-      try {
-        if (item) await update.mutateAsync(result.input);
-        else await create.mutateAsync(result.input);
-        onDone();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'No se ha guardado.');
-      }
+      if ('input' in result) await save(result.input, onDone);
     },
   });
 
@@ -140,13 +131,7 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
   }
 
   return (
-    <form
-      className="flex min-h-0 flex-1 flex-col"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void form.handleSubmit();
-      }}
-    >
+    <BusyForm busy={busy} className="min-h-0 flex-1 gap-0" onSubmit={() => void form.handleSubmit()}>
       <div data-testid="recurring-form-body" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 py-4">
         <form.Field name="kind" listeners={{ onChange: () => form.setFieldValue('categoryId', '') }}>
           {(field) => (
@@ -157,6 +142,7 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
                 variant="outline"
                 aria-labelledby="recurrente-tipo"
                 className="grid w-full grid-cols-2 gap-2"
+                disabled={busy}
                 value={field.state.value}
                 onValueChange={(v) => { if (v) field.handleChange(v as Kind); }}
               >
@@ -181,7 +167,7 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
         <form.Subscribe selector={(s) => s.values.kind}>
           {(kind) => (
             <form.Field name="categoryId">
-              {(field) => <SelectField field={field} label="Categoría" options={categoryOptions(kind)} emptyText="Sin categorías" />}
+              {(field) => <SelectField field={field} disabled={busy} label="Categoría" options={categoryOptions(kind)} emptyText="Sin categorías" />}
             </form.Field>
           )}
         </form.Subscribe>
@@ -189,6 +175,7 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
           {(field) => (
             <SelectField
               field={field}
+              disabled={busy}
               label="Cuenta"
               options={settings.accounts.map((a) => ({ value: a.id, label: a.name }))}
               emptyText="Sin cuentas"
@@ -196,14 +183,14 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
           )}
         </form.Field>
         <form.Field name="frequency">
-          {(field) => <SelectField field={field} label="Frecuencia" options={FREQUENCY_OPTIONS} emptyText="Sin frecuencias" />}
+          {(field) => <SelectField field={field} disabled={busy} label="Frecuencia" options={FREQUENCY_OPTIONS} emptyText="Sin frecuencias" />}
         </form.Field>
         <form.Subscribe selector={(s) => s.values.frequency}>
           {(frequency) => (
             <>
               {frequency === 'annual' && (
                 <form.Field name="anchorMonth">
-                  {(field) => <SelectField field={field} label="Mes de cobro" options={MONTH_OPTIONS} emptyText="Sin meses" />}
+                  {(field) => <SelectField field={field} disabled={busy} label="Mes de cobro" options={MONTH_OPTIONS} emptyText="Sin meses" />}
                 </form.Field>
               )}
               {frequency === 'installments' && (
@@ -241,6 +228,7 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
                 {(field) => (
                   <SelectField
                     field={field}
+                    disabled={busy}
                     label="Si cae en fin de semana o festivo"
                     options={[
                       { value: 'before', label: 'Se cobra el día hábil anterior' },
@@ -255,29 +243,31 @@ function RecurringForm({ item, settings, onDone }: { item: SettingsRecurring | n
         </form.Subscribe>
       </div>
       <div className="flex shrink-0 flex-col gap-2 border-t border-line px-4 pt-3 pb-4">
-        {error && <p role="alert" className="text-[13px] text-alerta">{error}</p>}
-        <Button type="submit" className="min-h-11" disabled={create.isPending || update.isPending}>Guardar</Button>
+        <SubmitButton label="Guardar" busyLabel="Guardando…" busy={busy} disabled={!online} error={error} />
       </div>
-    </form>
+    </BusyForm>
   );
 }
 
-export function RecurringFormDialog({ open, onOpenChange, item, settings }: {
+export function RecurringFormDialog({ open, onOpenChange, onCloseAutoFocus, item, settings }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
   item: SettingsRecurring | null;
   settings: SettingsView;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex flex-col gap-0 overflow-hidden p-0">
+      <DialogContent
+        className="flex flex-col gap-0 overflow-hidden p-0"
+        onOpenAutoFocus={focusSheet}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader className="shrink-0 border-b border-line py-4 pr-12 pl-4">
           <DialogTitle>{item ? 'Editar partida' : 'Añadir partida'}</DialogTitle>
           <DialogDescription className="sr-only">Datos de la partida recurrente</DialogDescription>
         </DialogHeader>
-        {open && (
-          <RecurringForm key={item?.id ?? 'new'} item={item} settings={settings} onDone={() => onOpenChange(false)} />
-        )}
+        <RecurringForm key={item?.id ?? 'new'} item={item} settings={settings} onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );

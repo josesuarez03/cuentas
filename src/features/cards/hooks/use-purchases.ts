@@ -1,7 +1,7 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { toast } from 'sonner';
 import { otherMonthName } from '@/features/cards/domain/schedule';
 import {
@@ -10,12 +10,10 @@ import {
 } from '@/features/cards/server/actions';
 import type { SplitPlanInput } from '@/features/cards/server/convert';
 import type { InstallmentScope, PurchaseDetail, PurchaseInput } from '@/features/cards/server/purchases';
-import { once, runAction, SaveError } from '@/features/month/hooks/use-month';
-import { SAVE_ERROR } from '@/features/month/save-error';
+import { SaveError } from '@/features/month/hooks/use-month';
+import { useSheetMutation } from '@/features/month/hooks/use-sheet-mutation';
 import type { ActionResult } from '@/features/month/server/action-result';
 import type { EntryPatch } from '@/features/month/server/edit-entries';
-import { settingsKey } from '@/features/settings/domain/types';
-import { wealthKey } from '@/features/wealth/domain/types';
 
 export const LOAD_ERROR = 'No se ha podido cargar la compra. Revisa la conexión.';
 
@@ -34,52 +32,11 @@ export function usePurchase(id: string) {
   });
 }
 
-/** Una compra puede tener cuotas en cualquier mes. */
-const purchaseKeys = [['month'], wealthKey, settingsKey];
-
-/**
- * Guarda sin cambio optimista. El error queda en `error`, para enseñarlo en la hoja; si ya se ha cerrado, sale en un aviso.
- */
-function usePurchaseMutation<V, R extends ActionResult>(
-  ym: string, action: (vars: V) => Promise<R>, onSaved?: (vars: V, ym: string) => void,
+/** El mes es el de cuando empieza a guardar: puede cambiar mientras tanto. */
+function usePurchaseMutation<V>(
+  ym: string, action: (vars: V) => Promise<ActionResult>, onSaved?: (vars: V, ym: string) => void,
 ) {
-  const qc = useQueryClient();
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-
-  const mutation = useMutation({
-    mutationFn: (vars: V) => runAction(() => action(vars)),
-    // El mes en que empieza: puede cambiar mientras se guarda.
-    onMutate: () => ({ ym }),
-    onSuccess: (_result, vars, context) => onSaved?.(vars, context.ym),
-    onError: (error, vars) => {
-      if (mounted.current) return;
-      toast.error(error.message, error.message === SAVE_ERROR
-        ? { action: { label: 'Reintentar', onClick: once(() => mutation.mutate(vars)) } }
-        : undefined);
-    },
-    onSettled: (_result, error) => {
-      const refreshed = Promise.all(purchaseKeys.map((queryKey) => qc.invalidateQueries({ queryKey })));
-      // Al guardar se espera, para volver a la lista ya cambiada; un error se enseña al momento.
-      return error ? undefined : refreshed;
-    },
-  });
-
-  return {
-    /** `onDone` solo se llama si ha ido bien y la hoja sigue ahí. */
-    save: async (vars: V, onDone: () => void) => {
-      const saved = await mutation.mutateAsync(vars).then(() => true, () => false);
-      if (saved && mounted.current) onDone();
-    },
-    error: mutation.error?.message ?? null,
-    /** Con un guardado en marcha no hace nada: `reset` lo soltaría y su fallo no se vería. */
-    clearError: () => { if (mutation.isError) mutation.reset(); },
-    /** También después de guardar, mientras la hoja se cierra. */
-    busy: mutation.isPending || mutation.isSuccess,
-  };
+  return useSheetMutation(action, { context: () => ym, onSaved });
 }
 
 type NewPurchase = { input: PurchaseInput; chargeDay: number };

@@ -1,59 +1,63 @@
 'use client';
 
 import { useForm } from '@tanstack/react-form';
-import { useState } from 'react';
-import { SelectField, TextField } from '@/features/month/components/form-fields';
+import { CHARGE_DAY_ERROR, DEFAULT_CHARGE_DAY, isChargeDay } from '@/features/cards/domain/schedule';
+import { BusyForm, SelectField, SubmitButton, TextField } from '@/features/month/components/form-fields';
+import { useSheetMutation } from '@/features/month/hooks/use-sheet-mutation';
 import { parseEuros } from '@/lib/money';
 import { ACCOUNT_TYPE_LABEL, type SettingsAccount } from '@/features/settings/domain/types';
-import { useSettingsAction } from '@/features/settings/hooks/use-settings';
+import { useEditor } from '@/features/settings/hooks/use-editor';
 import { createAccountAction, updateAccountAction } from '@/features/settings/server/general-actions';
 import type { AccountType } from '@/features/wealth/domain/types';
+import { FormSheet } from '@/shared/components/form-sheet';
+import { SwipeRow } from '@/shared/components/swipe-row';
 import { Button } from '@/shared/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
+import { useOnline } from '@/shared/hooks/use-online';
 import { SettingsSection } from './settings-section';
 
+const ADD_ID = 'ajustes-cuentas-anadir';
 const TYPE_OPTIONS = (Object.keys(ACCOUNT_TYPE_LABEL) as AccountType[]).map((t) => ({ value: t, label: ACCOUNT_TYPE_LABEL[t] }));
 
-function AccountForm({ account, onDone }: { account: SettingsAccount | null; onDone: () => void }) {
-  const create = useSettingsAction(createAccountAction);
-  const update = useSettingsAction((v: Parameters<typeof updateAccountAction>[1]) => updateAccountAction(account?.id ?? '', v));
-  const [error, setError] = useState<string | null>(null);
+const parseDay = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : Number.NaN);
+
+function AccountForm({ account, accounts, onDone }: {
+  account: SettingsAccount | null;
+  accounts: SettingsAccount[];
+  onDone: () => void;
+}) {
+  const online = useOnline();
+  const { save, error, busy } = useSheetMutation(({ balanceCents, ...input }: Parameters<typeof createAccountAction>[0]) => (
+    account ? updateAccountAction(account.id, input) : createAccountAction({ ...input, balanceCents })
+  ));
+  const payers = accounts.filter((a) => a.type !== 'credit_card' && a.id !== account?.id);
 
   const form = useForm({
     defaultValues: {
       name: account?.name ?? '',
       bank: account?.bank ?? '',
       type: (account?.type ?? 'checking') as AccountType,
+      chargeDay: String(account?.chargeDay ?? DEFAULT_CHARGE_DAY),
+      paymentAccountId: account?.paymentAccountId ?? '',
       balance: '',
     },
+    // Al dejar de ser tarjeta, el error de un campo que ya no se ve no debe bloquear.
+    canSubmitWhenInvalid: true,
     onSubmit: async ({ value }) => {
-      setError(null);
-      const base = { name: value.name.trim(), bank: value.bank.trim(), type: value.type, chargeDay: account?.chargeDay ?? null, paymentAccountId: account?.paymentAccountId ?? null };
-      try {
-        if (account) {
-          await update.mutateAsync(base);
-        } else {
-          const cents = value.balance.trim() === '' ? null : parseEuros(value.balance);
-          await create.mutateAsync({
-            ...base,
-            balanceCents: cents === null ? null : value.type === 'credit_card' ? -cents : cents,
-          });
-        }
-        onDone();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'No se ha guardado.');
-      }
+      const isCard = value.type === 'credit_card';
+      const cents = value.balance.trim() === '' ? null : parseEuros(value.balance);
+      await save({
+        name: value.name.trim(),
+        bank: value.bank.trim(),
+        type: value.type,
+        chargeDay: isCard ? parseDay(value.chargeDay) : null,
+        paymentAccountId: (isCard && value.paymentAccountId) || null,
+        balanceCents: cents !== null && isCard ? -cents : cents,
+      }, onDone);
     },
   });
 
   return (
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void form.handleSubmit();
-      }}
-    >
+    <BusyForm busy={busy} onSubmit={() => void form.handleSubmit()}>
       <form.Field name="name" validators={{ onSubmit: ({ value }) => (value.trim() ? undefined : 'Escribe un nombre.') }}>
         {(field) => <TextField field={field} label="Nombre" />}
       </form.Field>
@@ -61,67 +65,80 @@ function AccountForm({ account, onDone }: { account: SettingsAccount | null; onD
         {(field) => <TextField field={field} label="Banco" />}
       </form.Field>
       <form.Field name="type">
-        {(field) => <SelectField field={field} label="Tipo" options={TYPE_OPTIONS} emptyText="Sin tipos" />}
+        {(field) => <SelectField field={field} label="Tipo" options={TYPE_OPTIONS} emptyText="Sin tipos" disabled={busy} />}
       </form.Field>
-      {!account && (
-        <form.Subscribe selector={(s) => s.values.type}>
-          {(type) => (
-            <form.Field
-              name="balance"
-              validators={{ onSubmit: ({ value }) => (value.trim() === '' || parseEuros(value) !== null ? undefined : 'Escribe un importe, por ejemplo 1.200,00.') }}
-            >
-              {(field) => (
-                <TextField
-                  field={field}
-                  label={type === 'credit_card' ? 'Lo que debes (€)' : 'Saldo de hoy (€)'}
-                  inputMode="decimal"
-                />
-              )}
-            </form.Field>
-          )}
-        </form.Subscribe>
-      )}
-      {error && <p role="alert" className="text-[13px] text-alerta">{error}</p>}
-      <Button type="submit" className="min-h-11" disabled={create.isPending || update.isPending}>Guardar</Button>
-    </form>
+      <form.Subscribe selector={(s) => s.values.type === 'credit_card'}>
+        {(isCard) => (
+          <>
+            {isCard && (
+              <>
+                <form.Field name="chargeDay" validators={{ onSubmit: ({ value }) => (isChargeDay(parseDay(value)) ? undefined : CHARGE_DAY_ERROR) }}>
+                  {(field) => <TextField field={field} label="Día de cobro" inputMode="numeric" />}
+                </form.Field>
+                <form.Field name="paymentAccountId">
+                  {(field) => (
+                    <SelectField
+                      field={field} label="Se paga desde" emptyText="Aún no tienes otras cuentas" disabled={busy}
+                      options={payers.map((a) => ({ value: a.id, label: a.name }))}
+                    />
+                  )}
+                </form.Field>
+              </>
+            )}
+            {!account && (
+              <form.Field
+                name="balance"
+                validators={{ onSubmit: ({ value }) => (value.trim() === '' || parseEuros(value) !== null ? undefined : 'Escribe un importe, por ejemplo 1.200,00.') }}
+              >
+                {(field) => <TextField field={field} label={isCard ? 'Lo que debes (€)' : 'Saldo de hoy (€)'} inputMode="decimal" />}
+              </form.Field>
+            )}
+          </>
+        )}
+      </form.Subscribe>
+      <SubmitButton label="Guardar" busyLabel="Guardando…" busy={busy} disabled={!online} error={error} />
+    </BusyForm>
   );
 }
 
 export function AccountsSection({ accounts }: { accounts: SettingsAccount[] }) {
-  const [editing, setEditing] = useState<SettingsAccount | 'new' | null>(null);
+  const online = useOnline();
+  const { item, add, edit, close, sheet } = useEditor<SettingsAccount>(ADD_ID);
 
   return (
     <SettingsSection
       id="ajustes-cuentas"
       title="Cuentas"
-      action={<Button variant="outline" className="min-h-11 text-[15px]" onClick={() => setEditing('new')}>Añadir cuenta</Button>}
+      action={<Button id={ADD_ID} variant="outline" className="min-h-11 text-[15px]" onClick={add}>Añadir cuenta</Button>}
     >
       <ul className="divide-y divide-line">
         {accounts.map((a) => (
-          <li key={a.id} className="flex min-h-11 items-center justify-between gap-3 py-1">
-            <div className="min-w-0">
-              <p className="truncate text-[15px] text-ink">{a.name}</p>
-              <p className="truncate text-[13px] text-ink-muted">{[ACCOUNT_TYPE_LABEL[a.type], a.bank].filter(Boolean).join(' · ')}</p>
-            </div>
-            <Button variant="ghost" className="min-h-11 text-[15px]" aria-label={`Editar ${a.name}`} onClick={() => setEditing(a)}>Editar</Button>
+          <li key={a.id}>
+            <SwipeRow
+              id={a.id}
+              label={`Editar ${a.name}`}
+              onPress={() => edit(a)}
+              disabled={!online}
+              actions={[{ label: 'Editar', tone: 'neutral', onSelect: () => edit(a) }]}
+            >
+              <span className="flex min-h-14 flex-col justify-center py-1.5">
+                <span className="truncate text-[15px] text-ink">{a.name}</span>
+                <span className="truncate text-[13px] leading-[18px] text-ink-muted">{[ACCOUNT_TYPE_LABEL[a.type], a.bank].filter(Boolean).join(' · ')}</span>
+                {a.type === 'credit_card' && a.paymentAccountId === null && (
+                  <span className="text-[13px] leading-[18px] text-aviso">Elige desde qué cuenta se paga</span>
+                )}
+              </span>
+            </SwipeRow>
           </li>
         ))}
       </ul>
-      <Dialog open={editing !== null} onOpenChange={(o) => { if (!o) setEditing(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{editing === 'new' ? 'Añadir cuenta' : 'Editar cuenta'}</DialogTitle>
-            <DialogDescription className="sr-only">Datos de la cuenta</DialogDescription>
-          </DialogHeader>
-          {editing !== null && (
-            <AccountForm
-              key={editing === 'new' ? 'new' : editing.id}
-              account={editing === 'new' ? null : editing}
-              onDone={() => setEditing(null)}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
+      <FormSheet
+        {...sheet}
+        title={item ? 'Editar cuenta' : 'Añadir cuenta'}
+        description={item ? 'El saldo se actualiza en Patrimonio.' : 'Podrás elegirla en Mes y en Recurrentes.'}
+      >
+        <AccountForm account={item} accounts={accounts} onDone={close} />
+      </FormSheet>
     </SettingsSection>
   );
 }
