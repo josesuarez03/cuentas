@@ -101,9 +101,9 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
     }, () => undefined);
   }
 
-  /** Dice si pregunta antes: una recurrente necesita el alcance. */
+  /** Dice si pregunta antes: lo hace con lo que no tiene «Deshacer», las recurrentes y los préstamos. */
   function requestDelete(entry: EntryView): boolean {
-    if (entry.recurringItemId) {
+    if (entry.recurringItemId || entry.origin === 'loan') {
       setDeleteOpen(true);
       return true;
     }
@@ -205,6 +205,7 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
                 onOpenChange={setEditOpen}
                 onSave={(patch) => update.mutate({ entry: selected, patch })}
                 onDelete={() => {
+                  if (!editOpen) return; // segundo toque mientras se cierra
                   setEditOpen(false);
                   requestDelete(selected);
                 }}
@@ -216,7 +217,7 @@ export function MonthScreen({ initialYm, confirmEntryId }: { initialYm?: YearMon
               />
               <DeleteEntryDialog
                 open={deleteOpen}
-                name={selected.name}
+                entry={selected}
                 onOpenChange={setDeleteOpen}
                 onDelete={(scope) => removeEntry(selected, scope)}
                 onCloseAutoFocus={returnFocus}

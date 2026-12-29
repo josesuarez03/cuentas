@@ -258,7 +258,7 @@ describe('getMonthView: tarjeta', () => {
     expect(all.find((e) => e.name === 'Portátil')!.origin).toBe('plan');
   });
 
-  it('bloquea la devolución y los préstamos cobrados o sin enlazar', async () => {
+  it('dice qué préstamos se editan y cuáles se eliminan, y de quién son', async () => {
     const jan = await ensureMonth(db, f.userId, '2027-01');
     const lend = (person: string) =>
       lendMoney(db, f.userId, { yearMonth: '2027-01', person, amountCents: 1000, accountId: f.accounts.principal, note: null });
@@ -266,14 +266,15 @@ describe('getMonthView: tarjeta', () => {
     await markLoanRepaid(db, f.userId, await lend('Luis'), '2027-01');
     const base = { monthId: jan, amountCents: 100, categoryId: f.categories.piso, accountId: f.accounts.principal };
     await db.insert(s.entries).values([
-      { ...base, kind: 'loan_out', name: 'Antiguo' }, { ...base, kind: 'expense', name: 'Taxi' },
+      { ...base, kind: 'loan_out', name: 'Antiguo' }, { ...base, kind: 'loan_repayment', name: 'Devolución antigua' }, { ...base, kind: 'expense', name: 'Taxi' },
     ]);
     const all = (await view()).categories.flatMap((c) => c.entries);
-    const of = (name: string) => { const e = all.find((x) => x.name === name)!; return [e.origin, e.locked]; };
-    expect(of('Préstamo a Ana')).toEqual(['loan', false]);
-    expect(of('Préstamo a Luis')).toEqual(['loan', true]);
-    expect(of('Luis te devuelve')).toEqual(['loan', true]);
-    expect(of('Antiguo')).toEqual(['loan', true]);
-    expect(of('Taxi')).toEqual(['one_off', false]);
+    const of = (name: string) => { const e = all.find((x) => x.name === name)!; return [e.origin, e.locked, e.deletable, e.loanPerson]; };
+    expect(of('Préstamo a Ana')).toEqual(['loan', false, true, 'Ana']);
+    expect(of('Préstamo a Luis')).toEqual(['loan', true, false, 'Luis']);
+    expect(of('Luis te devuelve')).toEqual(['loan', true, true, 'Luis']);
+    expect(of('Antiguo')).toEqual(['loan', true, false, null]);
+    expect(of('Devolución antigua')).toEqual(['loan', true, false, null]);
+    expect(of('Taxi')).toEqual(['one_off', false, true, null]);
   });
 });

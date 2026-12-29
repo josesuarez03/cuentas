@@ -99,9 +99,9 @@ export function CategoryList({ view, onEdit, onDelete, onPurchase, onAddPocketEx
           label={`Editar ${e.name}`}
           onPress={edit}
           disabled={!editable}
-          actions={e.locked ? [] : [
-            { label: 'Editar', tone: 'neutral', onSelect: edit },
-            { label: 'Eliminar', tone: 'danger', onSelect: remove },
+          actions={[
+            ...(e.locked ? [] : [{ label: 'Editar', tone: 'neutral' as const, onSelect: edit }]),
+            ...(e.deletable ? [{ label: 'Eliminar', tone: 'danger' as const, onSelect: remove }] : []),
           ]}
         >
           <EntryLine entry={e} amount={amount} />

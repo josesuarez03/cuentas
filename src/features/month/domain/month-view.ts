@@ -19,6 +19,10 @@ export interface EntryView {
   installmentId: string | null;
   /** Préstamo que no se puede editar. */
   locked: boolean;
+  /** Falso en un préstamo ya cobrado o sin enlazar. */
+  deletable: boolean;
+  /** A quién se prestó; `null` si no es un préstamo o no está enlazado. */
+  loanPerson: string | null;
 }
 
 export interface CategoryGroup {

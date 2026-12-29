@@ -129,7 +129,13 @@ export function useDeleteEntry(ym: string) {
     ym,
     ({ entry, scope }: { entry: EntryView; scope: DeleteScope }) => deleteEntryAction(entry.id, scope),
     (view, { entry }) => mapEntries(view, (e) => (e.id === entry.id ? null : e)),
-    { alsoInvalidate: ({ entry }) => (entry.recurringItemId ? recurringKeys : []) },
+    {
+      alsoInvalidate: ({ entry }) => {
+        if (entry.recurringItemId) return recurringKeys;
+        // Al eliminar la devolución, la salida vuelve a editarse, y puede estar en otro mes.
+        return entry.origin === 'loan' ? [['month']] : [];
+      },
+    },
   );
 }
 

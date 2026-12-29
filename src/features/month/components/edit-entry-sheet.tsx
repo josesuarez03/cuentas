@@ -20,6 +20,14 @@ const DESCRIPTIONS: Record<EntryView['origin'], string> = {
   purchase: '',
 };
 
+function describe(entry: EntryView): string {
+  if (!entry.locked) return DESCRIPTIONS[entry.origin];
+  if (entry.loanPerson === null) return 'Este préstamo no se puede editar aquí.';
+  return entry.kind === 'loan_repayment'
+    ? 'La devolución no se edita. Si la eliminas, el préstamo vuelve a estar pendiente.'
+    : 'Este préstamo ya está cobrado. Para cambiarlo, elimina antes la devolución.';
+}
+
 function categoryOptions(entry: EntryView, catalog: Catalog) {
   const kind = entry.kind === 'income' ? 'income' : 'expense';
   const options = catalog.categories.filter((c) => c.kind === kind).map((c) => ({ value: c.id, label: c.name }));
@@ -36,11 +44,10 @@ function accountOptions(entry: EntryView, catalog: Catalog) {
     .map((a) => ({ value: a.id, label: a.name }));
 }
 
-function EditEntryForm({ entry, catalog, onSave, onDelete, onClose }: {
+function EditEntryForm({ entry, catalog, onSave, onClose }: {
   entry: EntryView;
   catalog: Catalog;
   onSave: (patch: EntryPatch) => void;
-  onDelete: () => void;
   onClose: () => void;
 }) {
   const online = useOnline();
@@ -68,7 +75,7 @@ function EditEntryForm({ entry, catalog, onSave, onDelete, onClose }: {
 
   return (
     <form
-      className="flex flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+      className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
         void form.handleSubmit();
@@ -105,9 +112,6 @@ function EditEntryForm({ entry, catalog, onSave, onDelete, onClose }: {
       )}
 
       <Button type="submit" className="min-h-12 text-base" disabled={!online}>Guardar</Button>
-      <Button type="button" variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
-        Eliminar
-      </Button>
     </form>
   );
 }
@@ -121,6 +125,7 @@ export function EditEntrySheet({ open, entry, catalog, onOpenChange, onSave, onD
   onDelete: () => void;
   onCloseAutoFocus?: (event: Event) => void;
 }) {
+  const online = useOnline();
   const desktop = useMediaQuery(DESKTOP_QUERY);
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -131,13 +136,16 @@ export function EditEntrySheet({ open, entry, catalog, onOpenChange, onSave, onD
       >
         <SheetHeader>
           <SheetTitle className="pr-10">{entry.locked ? entry.name : `Editar ${entry.name}`}</SheetTitle>
-          <SheetDescription>
-            {entry.locked ? 'Este préstamo no se puede editar aquí.' : DESCRIPTIONS[entry.origin]}
-          </SheetDescription>
+          <SheetDescription>{describe(entry)}</SheetDescription>
         </SheetHeader>
-        {!entry.locked && (
-          <EditEntryForm entry={entry} catalog={catalog} onSave={onSave} onDelete={onDelete} onClose={() => onOpenChange(false)} />
-        )}
+        <div className="flex flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          {!entry.locked && <EditEntryForm entry={entry} catalog={catalog} onSave={onSave} onClose={() => onOpenChange(false)} />}
+          {entry.deletable && (
+            <Button variant="ghost" className="min-h-12 text-base text-alerta hover:text-alerta" disabled={!online} onClick={onDelete}>
+              Eliminar
+            </Button>
+          )}
+        </div>
       </SheetContent>
     </Sheet>
   );

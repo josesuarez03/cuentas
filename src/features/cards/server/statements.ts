@@ -50,7 +50,7 @@ export async function cardStatements(db: Db, userId: string, ym: YearMonth): Pro
     statement.entries.push({
       id: i.installmentId, kind: 'expense', name: i.name, note: purchaseNote(i), amountCents: i.amountCents, status: null,
       categoryId: i.categoryId, categoryName: i.categoryName, accountId: i.accountId,
-      origin: 'purchase', recurringItemId: null, purchaseId: i.purchaseId, installmentId: i.installmentId, locked: false,
+      origin: 'purchase', recurringItemId: null, purchaseId: i.purchaseId, installmentId: i.installmentId, locked: false, deletable: true, loanPerson: null,
     });
   }
   return [...statements.values()];

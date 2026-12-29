@@ -132,16 +132,28 @@ describe('EditEntrySheet', () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: 'Préstamo a Juan', amountCents: 4000, categoryId: 'piso', accountId: 'bbva' });
   });
 
-  it('un préstamo bloqueado lo explica, sin campos, Guardar ni Eliminar', () => {
-    show({ ...loan, locked: true });
-    expect(screen.getByText('Este préstamo no se puede editar aquí.')).toBeTruthy();
+  it.each([
+    ['cobrado', 'Juan', 'Este préstamo ya está cobrado. Para cambiarlo, elimina antes la devolución.'],
+    ['sin enlazar', null, 'Este préstamo no se puede editar aquí.'],
+  ])('un préstamo %s lo explica, sin campos, Guardar ni Eliminar', (_, loanPerson, text) => {
+    show({ ...loan, locked: true, deletable: false, loanPerson });
+    expect(screen.getByText(text)).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Cerrar']);
   });
 
+  it('una devolución solo se puede eliminar', async () => {
+    const { onDelete } = show({ ...loan, kind: 'loan_repayment', name: 'Juan te devuelve', locked: true, loanPerson: 'Juan' });
+    expect(screen.getByText('La devolución no se edita. Si la eliminas, el préstamo vuelve a estar pendiente.')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Eliminar', 'Cerrar']);
+    await userEvent.click(button('Eliminar'));
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+
   it('«Eliminar» va al final, tras Guardar', async () => {
     const { onDelete } = show(gym);
-    const names = [...document.querySelectorAll('form button, form ~ * button, form ~ button')].map((b) => b.textContent);
+    const names = screen.getAllByRole('button').map((b) => b.textContent);
     expect(names.slice(-3)).toEqual(['Guardar', 'Eliminar', 'Cerrar']);
     await userEvent.click(button('Eliminar'));
     expect(onDelete).toHaveBeenCalledOnce();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,6 +49,7 @@ beforeEach(() => {
   window.matchMedia = ((media: string) => ({
     matches: false, media, addEventListener: () => {}, removeEventListener: () => {},
   })) as unknown as typeof window.matchMedia;
+  Element.prototype.scrollTo ??= () => {};
   useMonthStore.setState({ ym: YM, current: YM, syncCurrent: () => {} });
   server = {
     catalog, upcoming: null, upcomingLater: null, nextPrepared: false, earlyIncomes: [],
@@ -58,7 +59,9 @@ beforeEach(() => {
         { id: 'piso', name: 'Piso', totalCents: 0, entries: [
           expense({ id: 'e1', name: 'Gym' }),
           expense({ id: 'e2', name: 'Spotify', origin: 'recurring', recurringItemId: 'r1' }),
-          expense({ id: 'e3', name: 'Préstamo a Juan', kind: 'loan_out', origin: 'loan', locked: true }),
+          expense({ id: 'e3', name: 'Préstamo a Juan', kind: 'loan_out', origin: 'loan', locked: true, deletable: false, loanPerson: 'Juan' }),
+          expense({ id: 'e4', name: 'Juan te devuelve', kind: 'loan_repayment', origin: 'loan', locked: true, loanPerson: 'Juan' }),
+          expense({ id: 'e5', name: 'Préstamo a Ana', kind: 'loan_out', origin: 'loan', loanPerson: 'Ana' }),
         ] },
         { id: 'ingresos', name: 'Ingresos', totalCents: 0, entries: [
           entryView({ id: 'n1', name: 'Nómina', kind: 'income', status: 'pending', amountCents: 187000, categoryId: 'ingresos', categoryName: 'Ingresos', accountId: 'bbva' }),
@@ -93,6 +96,12 @@ const saveAmount = async (name: string, amount: string) => {
   await press('Guardar');
 };
 const deleteFromSheet = async (name: string) => { await press(`Editar ${name}`); await press('Eliminar'); };
+const deleteFromSwipe = async (name: string) => {
+  const track = row(name)!.parentElement!;
+  track.scrollLeft = 160;
+  fireEvent.scroll(track);
+  await userEvent.click(within(track).getByRole('button', { name: 'Eliminar' }));
+};
 type Action = { label: string; onClick: () => void };
 const lastAction = (fn: typeof toast.success | typeof toast.error) =>
   (vi.mocked(fn).mock.lastCall![1] as unknown as { action: Action }).action;
@@ -137,7 +146,7 @@ describe('MonthScreen: editar', () => {
     await show();
     await press('Editar Préstamo a Juan');
     const sheet = within(screen.getByRole('dialog'));
-    expect(sheet.getByText('Este préstamo no se puede editar aquí.')).toBeTruthy();
+    expect(sheet.getByText('Este préstamo ya está cobrado. Para cambiarlo, elimina antes la devolución.')).toBeTruthy();
     expect(sheet.queryByRole('textbox')).toBeNull();
     expect(sheet.getAllByRole('button').map((b) => b.textContent)).toEqual(['Cerrar']);
   });
@@ -217,6 +226,25 @@ describe('MonthScreen: eliminar', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('Spotify eliminada.', undefined));
     for (const key of [['month', '2027-02'], settingsKey, wealthKey]) expect(invalidated(key)).toBe(true);
     await waitFor(() => expect(document.activeElement).toBe(row('Préstamo a Juan')));
+  });
+
+  it.each([
+    ['la hoja', 'Juan te devuelve', '¿Eliminar la devolución de Juan?', 'e4', deleteFromSheet],
+    ['el gesto', 'Juan te devuelve', '¿Eliminar la devolución de Juan?', 'e4', deleteFromSwipe],
+    ['la hoja', 'Préstamo a Ana', '¿Eliminar el préstamo de Ana?', 'e5', deleteFromSheet],
+    ['el gesto', 'Préstamo a Ana', '¿Eliminar el préstamo de Ana?', 'e5', deleteFromSwipe],
+  ])('desde %s, «%s» pregunta antes de eliminarse; no hay «Deshacer»', async (_, name, title, id, remove) => {
+    await show();
+    seed(['month', '2026-12'], wealthKey);
+    await remove(name);
+    const dialog = within(await screen.findByRole('dialog', { name: title }));
+    expect(deleteEntryAction).not.toHaveBeenCalled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Eliminar' }));
+    await waitFor(() => expect(row(name)).toBeNull());
+    expect(deleteEntryAction).toHaveBeenCalledExactlyOnceWith(id, 'month');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith(`${name} eliminada.`, undefined));
+    // Los préstamos están en Patrimonio, y la salida puede estar en otro mes.
+    for (const key of [wealthKey, ['month', '2026-12']]) expect(invalidated(key)).toBe(true);
   });
 
   it('cancelar no elimina y devuelve el foco a la fila', async () => {

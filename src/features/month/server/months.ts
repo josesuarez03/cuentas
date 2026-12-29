@@ -201,6 +201,7 @@ export async function getMonthView(
       purchase: { id: s.cardPurchases.id, date: s.cardPurchases.purchaseDate, installmentsTotal: s.cardPurchases.installmentsTotal },
       loanId: s.entries.loanId,
       loanRepaidMonthId: s.loans.repaidMonthId,
+      loanPerson: s.loans.person,
     })
       .from(s.entries)
       .innerJoin(s.categories, eq(s.entries.categoryId, s.categories.id))
@@ -275,6 +276,9 @@ export async function getMonthView(
       origin: originOf(r), recurringItemId: r.recurringItemId, purchaseId: r.purchase?.id ?? null, installmentId: r.installmentId,
       // Lo mismo que rechaza `updateEntry`.
       locked: r.kind === 'loan_repayment' || (r.kind === 'loan_out' && (r.loanId === null || r.loanRepaidMonthId !== null)),
+      // Lo mismo que rechaza `deleteEntry`.
+      deletable: !isLoan(r.kind) || (r.loanId !== null && (r.kind === 'loan_repayment' || r.loanRepaidMonthId === null)),
+      loanPerson: r.loanPerson,
     });
   }
 

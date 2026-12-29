@@ -104,9 +104,18 @@ describe('CategoryList: gestos', () => {
   });
 
   it('un préstamo bloqueado no ofrece acciones al deslizar', async () => {
-    show({ categories: [{ ...base.categories[0], entries: [entryView({ id: 'l1', name: 'Préstamo a Juan', kind: 'loan_out', origin: 'loan', locked: true })] }] });
+    show({ categories: [{ ...base.categories[0], entries: [entryView({ id: 'l1', name: 'Préstamo a Juan', kind: 'loan_out', origin: 'loan', locked: true, deletable: false })] }] });
     const rows = await open(/^Piso/);
     expect(rows.getAllByRole('button', { hidden: true })).toEqual([rows.getByRole('button', { name: 'Editar Préstamo a Juan' })]);
+  });
+
+  it('una devolución solo ofrece «Eliminar» al deslizar', async () => {
+    const entry = entryView({ id: 'l2', name: 'Juan te devuelve', kind: 'loan_repayment', origin: 'loan', locked: true, loanPerson: 'Juan' });
+    const { onDelete } = show({ categories: [{ ...base.categories[0], entries: [entry] }] });
+    const rows = await open(/^Piso/);
+    expect(rows.getAllByRole('button', { hidden: true }).map((b) => b.textContent)).toEqual([expect.stringContaining('Juan te devuelve'), 'Eliminar']);
+    await swipeAnd(rows, 'Juan te devuelve', 'Eliminar');
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(entry);
   });
 
   it.each(['mes cerrado', 'sin conexión'])('%s: filas sin interacción', async (why) => {

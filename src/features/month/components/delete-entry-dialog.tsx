@@ -1,18 +1,37 @@
 'use client';
 
+import type { EntryView } from '@/features/month/domain/month-view';
 import type { DeleteScope } from '@/features/month/server/edit-entries';
 import { Button } from '@/shared/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
 
-/** Pregunta el alcance al eliminar una recurrente. */
-export function DeleteEntryDialog({ open, name, onOpenChange, onDelete, onCloseAutoFocus }: {
+function question(entry: EntryView): { title: string; text: string; choices: { label: string; scope: DeleteScope }[] } {
+  const confirm = [{ label: 'Eliminar', scope: 'month' as const }];
+  if (entry.kind === 'loan_out') {
+    return { title: `¿Eliminar el préstamo de ${entry.loanPerson}?`, text: 'Se quitará también de los préstamos pendientes.', choices: confirm };
+  }
+  if (entry.kind === 'loan_repayment') {
+    return { title: `¿Eliminar la devolución de ${entry.loanPerson}?`, text: 'El préstamo volverá a estar pendiente.', choices: confirm };
+  }
+  return {
+    title: `¿Eliminar ${entry.name}?`,
+    text: 'Los meses anteriores no cambian.',
+    choices: [{ label: 'Solo este mes', scope: 'month' }, { label: 'También los siguientes', scope: 'following' }],
+  };
+}
+
+/** Pregunta antes de eliminar lo que no tiene «Deshacer»: una recurrente (con su alcance), un préstamo o su devolución. */
+export function DeleteEntryDialog({ open, entry, onOpenChange, onDelete, onCloseAutoFocus }: {
   open: boolean;
-  name: string;
+  entry: EntryView;
   onOpenChange: (open: boolean) => void;
   onDelete: (scope: DeleteScope) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }) {
+  const { title, text, choices } = question(entry);
   const choose = (scope: DeleteScope) => {
+    // Un segundo toque mientras se cierra no elimina otra vez.
+    if (!open) return;
     onDelete(scope);
     onOpenChange(false);
   };
@@ -20,12 +39,13 @@ export function DeleteEntryDialog({ open, name, onOpenChange, onDelete, onCloseA
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle className="pr-10 leading-snug">¿Eliminar {name}?</DialogTitle>
-          <DialogDescription>Los meses anteriores no cambian.</DialogDescription>
+          <DialogTitle className="pr-10 leading-snug">{title}</DialogTitle>
+          <DialogDescription>{text}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
-          <Button variant="outline" className="min-h-12 text-base" onClick={() => choose('month')}>Solo este mes</Button>
-          <Button variant="outline" className="min-h-12 text-base" onClick={() => choose('following')}>También los siguientes</Button>
+          {choices.map(({ label, scope }) => (
+            <Button key={scope} variant="outline" className="min-h-12 text-base" onClick={() => choose(scope)}>{label}</Button>
+          ))}
           <Button variant="ghost" className="min-h-12 text-base" onClick={() => onOpenChange(false)}>Cancelar</Button>
         </div>
       </DialogContent>
