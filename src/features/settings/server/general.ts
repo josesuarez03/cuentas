@@ -1,42 +1,108 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { currentYearMonth, type YearMonth } from '@/lib/year-month';
+import { CHARGE_DAY_ERROR, DEFAULT_CHARGE_DAY, isChargeDay } from '@/features/cards/domain/schedule';
+import { todayIso } from '@/lib/iso-date';
+import { addMonths, currentYearMonth, type YearMonth } from '@/lib/year-month';
 import type { AccountType } from '@/features/wealth/domain/types';
 import { NotFoundError, setSavingsSplit } from '@/features/month/server/entries';
-import { openMonthsFrom } from '@/features/month/server/months';
+import { lockUser, openMonthsFrom } from '@/features/month/server/months';
 import { SAVINGS_TARGET } from '../domain/types';
+
+export interface AccountInput {
+  name: string;
+  bank: string;
+  type: AccountType;
+  /** Solo cuentan en una tarjeta. Sin día, cobra el 5. */
+  chargeDay: number | null;
+  paymentAccountId: string | null;
+}
+
+/** Día de cobro y cuenta pagadora, ya comprobados. `id` es la cuenta que se edita. */
+async function cardFields(db: Db, userId: string, input: AccountInput, id: string | null) {
+  if (input.type !== 'credit_card') return { chargeDay: null, paymentAccountId: null };
+  const { chargeDay, paymentAccountId } = input;
+  if (chargeDay !== null && !isChargeDay(chargeDay)) throw new RangeError(CHARGE_DAY_ERROR);
+  if (paymentAccountId) {
+    const [payer] = await db.select({ type: s.bankAccounts.type }).from(s.bankAccounts)
+      .where(and(eq(s.bankAccounts.id, paymentAccountId), eq(s.bankAccounts.userId, userId)));
+    if (!payer) throw new NotFoundError('Cuenta no encontrada');
+    if (payer.type === 'credit_card' || paymentAccountId === id) throw new RangeError('Una tarjeta no puede pagar a otra tarjeta.');
+  }
+  return { chargeDay: chargeDay ?? DEFAULT_CHARGE_DAY, paymentAccountId };
+}
+
+const openMonthIds = (db: Db, userId: string) => db.select({ id: s.months.id }).from(s.months)
+  .where(and(eq(s.months.userId, userId), eq(s.months.status, 'open')));
+
+async function assertPaysNoCard(db: Db, userId: string, id: string) {
+  const [card] = await db.select({ id: s.bankAccounts.id }).from(s.bankAccounts)
+    .where(and(eq(s.bankAccounts.paymentAccountId, id), eq(s.bankAccounts.userId, userId))).limit(1);
+  if (card) throw new RangeError('Desde esta cuenta se paga una tarjeta. Elige antes otra cuenta para pagarla.');
+}
+
+/** Deja de ser tarjeta: sus suscripciones de meses abiertos ya no esperan al cobro. */
+async function leaveCard(db: Db, userId: string, id: string) {
+  const [purchase] = await db.select({ id: s.cardPurchases.id }).from(s.cardPurchases)
+    .where(and(eq(s.cardPurchases.accountId, id), eq(s.cardPurchases.userId, userId), isNull(s.cardPurchases.cancelledAt))).limit(1);
+  if (purchase) throw new RangeError('Esta tarjeta tiene compras. Elimínalas antes de cambiar el tipo.');
+  await db.update(s.entries).set({ paysOn: null })
+    .where(and(eq(s.entries.accountId, id), inArray(s.entries.monthId, openMonthIds(db, userId))));
+}
+
+/** Pasa al día nuevo los cobros de los meses naturales siguientes, cada uno en su mes. Los de este y los pasados no cambian. */
+async function moveCharges(db: Db, userId: string, id: string, chargeDay: number, now: Date) {
+  const from = `${addMonths(todayIso(now).slice(0, 7), 1)}-01`;
+  const moved = (column: AnyPgColumn) =>
+    sql`make_date(extract(year from ${column})::int, extract(month from ${column})::int, ${chargeDay}::int)`;
+  const purchases = db.select({ id: s.cardPurchases.id }).from(s.cardPurchases)
+    .where(and(eq(s.cardPurchases.accountId, id), eq(s.cardPurchases.userId, userId)));
+  await db.update(s.cardInstallments).set({ chargeOn: moved(s.cardInstallments.chargeOn) })
+    .where(and(inArray(s.cardInstallments.purchaseId, purchases), gte(s.cardInstallments.chargeOn, from)));
+  await db.update(s.entries).set({ paysOn: moved(s.entries.paysOn) })
+    .where(and(eq(s.entries.accountId, id), inArray(s.entries.monthId, openMonthIds(db, userId)), gte(s.entries.paysOn, from)));
+}
 
 export async function createAccount(
   db: Db,
   userId: string,
-  input: { name: string; bank: string; type: AccountType; balanceCents: number | null },
+  { balanceCents, ...input }: AccountInput & { balanceCents: number | null },
 ): Promise<string> {
   return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const card = await cardFields(tx, userId, input, null);
     const [account] = await tx.insert(s.bankAccounts)
-      .values({ userId, name: input.name, bank: input.bank, type: input.type })
+      .values({ userId, name: input.name, bank: input.bank, type: input.type, ...card })
       .returning({ id: s.bankAccounts.id });
-    if (input.balanceCents !== null) {
-      await tx.insert(s.balanceSnapshots).values({ accountId: account.id, balanceCents: input.balanceCents });
+    if (balanceCents !== null) {
+      await tx.insert(s.balanceSnapshots).values({ accountId: account.id, balanceCents });
     }
     return account.id;
   });
 }
 
 export async function updateAccount(
-  db: Db,
-  userId: string,
-  id: string,
-  input: { name: string; bank: string; type: AccountType },
+  db: Db, userId: string, id: string, input: AccountInput, now: Date = new Date(),
 ): Promise<void> {
-  const rows = await db.update(s.bankAccounts)
-    .set({
-      name: input.name, bank: input.bank, type: input.type,
+  await db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const owned = and(eq(s.bankAccounts.id, id), eq(s.bankAccounts.userId, userId));
+    const [before] = await tx.select().from(s.bankAccounts).where(owned);
+    if (!before) throw new NotFoundError('Cuenta no encontrada');
+    const card = await cardFields(tx, userId, input, id);
+    if (before.type !== 'credit_card') {
+      if (input.type === 'credit_card') await assertPaysNoCard(tx, userId, id);
+    } else if (card.chargeDay === null) {
+      await leaveCard(tx, userId, id);
+    } else if (card.chargeDay !== (before.chargeDay ?? DEFAULT_CHARGE_DAY)) {
+      await moveCharges(tx, userId, id, card.chargeDay, now);
+    }
+    await tx.update(s.bankAccounts).set({
+      name: input.name, bank: input.bank, type: input.type, ...card,
       ...(SAVINGS_TARGET(input.type) ? {} : { defaultSavingsPercent: 0 }),
-    })
-    .where(and(eq(s.bankAccounts.id, id), eq(s.bankAccounts.userId, userId)))
-    .returning({ id: s.bankAccounts.id });
-  if (rows.length === 0) throw new NotFoundError('Cuenta no encontrada');
+    }).where(owned);
+  });
 }
 
 export async function createCategory(

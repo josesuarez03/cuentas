@@ -1,9 +1,10 @@
-import { asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { DEFAULT_CHARGE_DAY } from '@/features/cards/domain/schedule';
 import { currentYearMonth, type YearMonth } from '@/lib/year-month';
 import { installmentProgress } from '../domain/installments';
-import type { Preferences, SettingsView } from '../domain/types';
+import type { Preferences, SettingsPurchase, SettingsView } from '../domain/types';
 
 export async function getPreferences(db: Db, userId: string): Promise<Preferences> {
   await db.insert(s.userSettings).values({ userId }).onConflictDoNothing();
@@ -20,10 +21,11 @@ export async function updatePreferences(db: Db, userId: string, patch: Partial<P
 }
 
 export async function getSettings(db: Db, userId: string, ym: YearMonth = currentYearMonth()): Promise<SettingsView> {
-  const [accounts, categories, items, pockets, funds, preferences] = await Promise.all([
+  const [accounts, categories, items, installments, pockets, funds, preferences] = await Promise.all([
     db.select({
       id: s.bankAccounts.id, name: s.bankAccounts.name, bank: s.bankAccounts.bank,
       type: s.bankAccounts.type, defaultSavingsPercent: s.bankAccounts.defaultSavingsPercent,
+      chargeDay: s.bankAccounts.chargeDay, paymentAccountId: s.bankAccounts.paymentAccountId,
     }).from(s.bankAccounts).where(eq(s.bankAccounts.userId, userId)).orderBy(asc(s.bankAccounts.name)),
     db.select({
       id: s.categories.id, name: s.categories.name, kind: s.categories.kind, parentId: s.categories.parentId,
@@ -39,13 +41,24 @@ export async function getSettings(db: Db, userId: string, ym: YearMonth = curren
       .where(eq(s.recurringItems.userId, userId))
       .orderBy(desc(s.recurringItems.kind), asc(s.recurringItems.name)),
     db.select({
+      id: s.cardPurchases.id, name: s.cardPurchases.name, categoryId: s.cardPurchases.categoryId, accountName: s.bankAccounts.name,
+      installmentsTotal: s.cardPurchases.installmentsTotal,
+      chargeOn: s.cardInstallments.chargeOn, amountCents: s.cardInstallments.amountCents,
+    }).from(s.cardInstallments)
+      .innerJoin(s.cardPurchases, eq(s.cardInstallments.purchaseId, s.cardPurchases.id))
+      .innerJoin(s.bankAccounts, eq(s.cardPurchases.accountId, s.bankAccounts.id))
+      .where(and(eq(s.cardPurchases.userId, userId), gt(s.cardPurchases.installmentsTotal, 1), isNull(s.cardPurchases.cancelledAt)))
+      .orderBy(asc(s.cardPurchases.name), asc(s.cardPurchases.id), asc(s.cardInstallments.number)),
+    db.select({
       id: s.pockets.id, name: s.pockets.name, accountId: s.pockets.accountId, monthlyLimitCents: s.pockets.monthlyLimitCents,
     }).from(s.pockets).where(eq(s.pockets.userId, userId)).orderBy(asc(s.pockets.name)),
     db.select({
       id: s.funds.id, name: s.funds.name, accountId: s.funds.accountId, monthlyAllocationCents: s.funds.monthlyAllocationCents,
-      balanceCents: sql<number>`coalesce(sum(${s.fundMovements.amountCents}), 0)`.mapWith(Number),
+      // Solo hasta este mes: uno preparado antes de tiempo no cuenta todavía.
+      balanceCents: sql<number>`coalesce(sum(${s.fundMovements.amountCents}) filter (where ${lte(s.months.yearMonth, ym)}), 0)`.mapWith(Number),
     }).from(s.funds)
       .leftJoin(s.fundMovements, eq(s.fundMovements.fundId, s.funds.id))
+      .leftJoin(s.months, eq(s.fundMovements.monthId, s.months.id))
       .where(eq(s.funds.userId, userId))
       .groupBy(s.funds.id)
       .orderBy(asc(s.funds.name)),
@@ -69,5 +82,19 @@ export async function getSettings(db: Db, userId: string, ym: YearMonth = curren
     };
   });
 
-  return { accounts, categories, recurring, pockets, funds, preferences };
+  const purchases = [...Map.groupBy(installments, (i) => i.id).values()].map((parts): SettingsPurchase => {
+    const [{ id, name, categoryId, accountName, installmentsTotal, chargeOn }] = parts;
+    const startMonth = chargeOn.slice(0, 7);
+    const { current, remaining } = installmentProgress({ frequency: 'installments', startMonth, installmentsTotal }, ym);
+    const shown = current ?? (remaining === 0 ? installmentsTotal : 1);
+    return {
+      id, name, categoryLabel: labelOf(categoryId), accountName, amountCents: parts[shown - 1].amountCents,
+      installmentsTotal, startMonth, currentInstallment: current, remainingInstallments: remaining ?? 0,
+    };
+  });
+
+  return {
+    accounts: accounts.map((a) => ({ ...a, chargeDay: a.type === 'credit_card' ? a.chargeDay ?? DEFAULT_CHARGE_DAY : null })),
+    categories, recurring, purchases, pockets, funds, preferences,
+  };
 }

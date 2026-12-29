@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSchedule, chargeOnFor, describeCharge, splitInstallments, subscriptionPaysOn, otherMonthName } from './schedule';
+import { buildSchedule, chargeOnFor, describeCharge, splitInstallments, statementDate, subscriptionPaysOn, otherMonthName } from './schedule';
 
 describe('chargeOnFor', () => {
   it('antes del día de cobro entra en ese cobro; desde el propio día, en el siguiente', () => {
@@ -63,5 +63,21 @@ describe('otherMonthName', () => {
     expect(at('2026-12-30', 1, '2027-01')).toBeNull();
     expect(at('2026-10-10', 3, '2027-01')).toBeNull();
     expect(at('2026-10-10', 2, '2027-01')).toBe('Noviembre');
+  });
+});
+
+describe('statementDate', () => {
+  it('enseña la fecha guardada del mes, no el día nuevo de la tarjeta', () => {
+    expect(statementDate(['2027-01-05', '2027-01-12'], '2027-01', 20)).toBe('2027-01-05');
+  });
+  it('una suscripción que se carga al mes siguiente no cambia la fecha del recibo', () => {
+    expect(statementDate(['2027-02-05', '2027-01-05'], '2027-01', 5)).toBe('2027-01-05');
+    expect(statementDate(['2027-02-05', null], '2027-01', 5)).toBe('2027-01-05');
+  });
+  it('si solo hay cobros del mes siguiente, enseña ese', () => {
+    expect(statementDate(['2027-02-05'], '2027-01', 20)).toBe('2027-02-05');
+  });
+  it('sin ninguna fecha guardada, el día de la tarjeta', () => {
+    expect(statementDate([null], '2027-01', 20)).toBe('2027-01-20');
   });
 });

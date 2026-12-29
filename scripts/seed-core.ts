@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import type { Db } from '../src/db/types';
+import { DEFAULT_CHARGE_DAY } from '../src/features/cards/domain/schedule';
 import { isYearMonth } from '../src/lib/year-month';
 import type { seedData } from './seed-data';
 
@@ -46,6 +47,7 @@ export async function seedOwner(db: Db, ownerId: string, data: SeedData, ym: str
 
     const accountRows = await tx.insert(s.bankAccounts).values(data.accounts.map((a) => ({
       userId: ownerId, name: a.name, bank: a.bank, type: a.type, defaultSavingsPercent: a.savingsPercent,
+      chargeDay: a.type === 'credit_card' ? DEFAULT_CHARGE_DAY : null,
     }))).returning();
     const accountId = (key: string) => {
       const name = data.accounts.find((a) => a.key === key)!.name;

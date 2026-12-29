@@ -40,6 +40,12 @@ describe('completeOnboarding', () => {
     expect((await db.select().from(s.categories).orderBy(asc(s.categories.sortOrder))).map((c) => c.name)).toEqual(['Ingresos', 'Piso', 'Comida', 'Suscripciones', 'Otros']);
   });
 
+  it('una tarjeta cobra el 5 hasta que se cambie en Ajustes', async () => {
+    await completeOnboarding(db, 'u1', input, '2026-10');
+    const days = await db.select({ type: s.bankAccounts.type, chargeDay: s.bankAccounts.chargeDay }).from(s.bankAccounts);
+    expect(Object.fromEntries(days.map((a) => [a.type, a.chargeDay]))).toEqual({ checking: null, investment: null, credit_card: 5 });
+  });
+
   it('no se ejecuta dos veces', async () => {
     await completeOnboarding(db, 'u1', input, '2026-10');
     await expect(completeOnboarding(db, 'u1', input, '2026-10')).rejects.toThrow('Ya tienes cuentas; cambia lo que quieras en Ajustes.');

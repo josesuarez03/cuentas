@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { DEFAULT_CHARGE_DAY } from '@/features/cards/domain/schedule';
 import type { YearMonth } from '@/lib/year-month';
 import { BASE_CATEGORIES, type OnboardingInput } from '../domain/onboarding';
 
@@ -24,6 +25,7 @@ export async function completeOnboarding(db: Db, userId: string, input: Onboardi
     for (const [i, a] of input.accounts.entries()) {
       const [row] = await tx.insert(s.bankAccounts).values({
         userId, name: a.name, bank: a.bank, type: a.type, defaultSavingsPercent: i === savingsIndex ? 100 : 0,
+        chargeDay: a.type === 'credit_card' ? DEFAULT_CHARGE_DAY : null,
       }).returning({ id: s.bankAccounts.id });
       accountRows.push(row);
     }

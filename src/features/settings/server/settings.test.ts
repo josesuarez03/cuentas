@@ -1,6 +1,9 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
+import { createPurchase } from '@/features/cards/server/purchases';
+import { ensureMonth, getMonthView } from '@/features/month/server/months';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
 import { getPreferences, getSettings, updatePreferences } from './settings';
@@ -24,6 +27,37 @@ describe('getSettings', () => {
     expect(v.recurring.find((r) => r.name === 'Luz')!.categoryLabel).toBe('Piso › Luz');
     expect(v.funds[0]).toMatchObject({ name: 'Regalos', balanceCents: 0 });
     expect(v.preferences).toEqual({ emailNotifications: true, pushNotifications: false });
+  });
+
+  it('el saldo de una hucha no cuenta la aportación de un mes preparado', async () => {
+    await ensureMonth(db, f.userId, '2026-12');
+    await ensureMonth(db, f.userId, '2027-01');
+    expect((await getSettings(db, f.userId, '2026-12')).funds.map((x) => x.balanceCents)).toEqual([5000]);
+    expect((await getSettings(db, f.userId, '2027-01')).funds.map((x) => x.balanceCents)).toEqual([10000]);
+  });
+
+  it('trae las compras a cuotas del usuario, con la cuota del mes como en Mes', async () => {
+    const now = new Date('2027-01-10T12:00:00Z');
+    const buy = (fx: Fixture, name: string, purchaseDate: string, installments: number) => createPurchase(db, fx.userId, {
+      accountId: fx.accounts.tarjeta, categoryId: fx.categories.piso, name, purchaseDate, totalCents: 10000, installments,
+    }, now);
+    await ensureMonth(db, f.userId, '2027-01');
+    const movil = await buy(f, 'Móvil', '2026-11-10', 3);
+    await buy(f, 'Cena', '2026-12-30', 1);
+    const cancelled = await buy(f, 'Silla', '2026-11-10', 3);
+    await db.update(s.cardPurchases).set({ cancelledAt: now }).where(eq(s.cardPurchases.id, cancelled));
+    await buy(await createFixture(db, 'u2'), 'Ajena', '2026-11-10', 3);
+
+    const purchases = async (ym: string) => (await getSettings(db, f.userId, ym)).purchases;
+    expect(await purchases('2027-01')).toEqual([{
+      id: movil, name: 'Móvil', categoryLabel: 'Piso', accountName: 'Tarjeta BBVA', amountCents: 3333,
+      installmentsTotal: 3, currentInstallment: 2, remainingInstallments: 1, startMonth: '2026-12',
+    }]);
+    const month = (await getMonthView(db, f.userId, '2027-01'))!;
+    expect(month.cards[0].entries.find((e) => e.name === 'Móvil')!.note).toBe('Cuota 2 de 3 · Piso');
+    // Antes de empezar, la primera cuota; al terminar, la última.
+    expect((await purchases('2026-11'))[0]).toMatchObject({ amountCents: 3334, currentInstallment: null, remainingInstallments: 3 });
+    expect((await purchases('2027-03'))[0]).toMatchObject({ amountCents: 3333, currentInstallment: null, remainingInstallments: 0 });
   });
 
   it('crea las preferencias al leerlas y guarda los cambios solo para ese usuario', async () => {

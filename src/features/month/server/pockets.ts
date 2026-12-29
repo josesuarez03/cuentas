@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, lte, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import type { YearMonth } from '@/lib/year-month';
@@ -37,7 +37,9 @@ export async function spendFromFund(db: Db, userId: string, input: NewFundSpend)
   const [{ balance }] = await db
     .select({ balance: sql<number>`coalesce(sum(${s.fundMovements.amountCents}), 0)::int` })
     .from(s.fundMovements)
-    .where(eq(s.fundMovements.fundId, fund.id));
+    .innerJoin(s.months, eq(s.fundMovements.monthId, s.months.id))
+    // El mismo saldo que enseña ese mes: lo aportado a uno ya preparado aún no está.
+    .where(and(eq(s.fundMovements.fundId, fund.id), lte(s.months.yearMonth, month.yearMonth)));
   if (input.amountCents > balance) throw new RangeError(`La hucha solo tiene ${formatEuros(balance)}.`);
   await db.insert(s.fundMovements).values({
     fundId: fund.id, monthId: month.id, amountCents: -input.amountCents, note: input.note,

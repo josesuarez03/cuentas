@@ -3,7 +3,7 @@ import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import type { NextStatement } from '@/features/month/domain/month-view';
 import { addMonths, type YearMonth } from '@/lib/year-month';
-import { chargeIn, DEFAULT_CHARGE_DAY, purchaseNote } from '../domain/schedule';
+import { purchaseNote } from '../domain/schedule';
 
 /**
  * Recibo de cada tarjeta en `ym`, exista o no el mes. Sale de las cuotas, no de las partidas, así que el `id` de
@@ -22,7 +22,7 @@ export async function cardStatements(db: Db, userId: string, ym: YearMonth): Pro
     categoryName: s.categories.name,
     accountId: s.cardPurchases.accountId,
     accountName: s.bankAccounts.name,
-    chargeDay: s.bankAccounts.chargeDay,
+    chargeOn: s.cardInstallments.chargeOn,
   })
     .from(s.cardInstallments)
     .innerJoin(s.cardPurchases, eq(s.cardInstallments.purchaseId, s.cardPurchases.id))
@@ -41,11 +41,12 @@ export async function cardStatements(db: Db, userId: string, ym: YearMonth): Pro
     const statement = statements.get(i.accountId) ?? {
       accountId: i.accountId,
       name: i.accountName,
-      chargeOn: chargeIn(ym, i.chargeDay ?? DEFAULT_CHARGE_DAY),
+      chargeOn: i.chargeOn,
       totalCents: 0,
       entries: [],
     };
     statements.set(i.accountId, statement);
+    if (i.chargeOn < statement.chargeOn) statement.chargeOn = i.chargeOn;
     statement.totalCents += i.amountCents;
     statement.entries.push({
       id: i.installmentId, kind: 'expense', name: i.name, note: purchaseNote(i), amountCents: i.amountCents, status: null,

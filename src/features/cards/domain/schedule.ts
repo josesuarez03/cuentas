@@ -3,6 +3,9 @@ import { addMonths, diffMonths, formatMonthName, type YearMonth } from '@/lib/ye
 
 /** Día de cobro de una tarjeta que no lo tiene guardado. */
 export const DEFAULT_CHARGE_DAY = 5;
+export const MAX_CHARGE_DAY = 27;
+export const CHARGE_DAY_ERROR = `Elige un día entre 1 y ${MAX_CHARGE_DAY}.`;
+export const isChargeDay = (day: number) => Number.isInteger(day) && day >= 1 && day <= MAX_CHARGE_DAY;
 export const MAX_INSTALLMENTS = 120;
 /** Al desglosar un pago a plazos. */
 export const PARTS_EXCEED = 'Las compras suman más que la cuota.';
@@ -11,6 +14,17 @@ export interface ScheduledInstallment { number: number; chargeOn: IsoDate; amoun
 
 /** Día de cobro de una tarjeta dentro de `ym`. */
 export const chargeIn = (ym: YearMonth, chargeDay: number): IsoDate => `${ym}-${String(chargeDay).padStart(2, '0')}`;
+
+/**
+ * Fecha del recibo de `ym` según lo guardado en lo que lista (`null` si no lleva fecha): el día de la tarjeta puede
+ * haber cambiado después. Lo que se carga al mes siguiente solo cuenta si no hay nada más.
+ */
+export function statementDate(stored: (IsoDate | null)[], ym: YearMonth, chargeDay: number): IsoDate {
+  const dates = stored.filter((d) => d !== null).sort();
+  const own = dates.find((d) => d.startsWith(ym));
+  if (own) return own;
+  return dates.length > 0 && dates.length === stored.length ? dates[0] : chargeIn(ym, chargeDay);
+}
 
 /** Primer cobro posterior a la compra: la del propio día de cobro entra en el siguiente. */
 export function chargeOnFor(purchaseDate: IsoDate, chargeDay: number): IsoDate {

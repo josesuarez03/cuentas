@@ -1,13 +1,16 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
 import { createTestDb } from '@/test/db';
 import { createFixture, type Fixture } from '@/test/fixtures';
+import { createPurchase, deletePurchase } from '@/features/cards/server/purchases';
 import { NotFoundError } from '@/features/month/server/entries';
 import { ensureMonth, findMonth, getMonthView } from '@/features/month/server/months';
 import { createAccount, createCategory, renameCategory, setDefaultSplit, updateAccount } from './general';
 import { getSettings } from './settings';
+
+const noCard = { chargeDay: null, paymentAccountId: null };
 
 let db: Db;
 let f: Fixture;
@@ -19,25 +22,144 @@ beforeEach(async () => {
 
 describe('cuentas', () => {
   it('crea una cuenta con saldo inicial (snapshot) y la edita', async () => {
-    const id = await createAccount(db, f.userId, { name: 'Revolut', bank: 'Revolut', type: 'joint', balanceCents: 12000 });
+    const id = await createAccount(db, f.userId, { name: 'Revolut', bank: 'Revolut', type: 'joint', ...noCard, balanceCents: 12000 });
     expect(await db.select().from(s.balanceSnapshots).where(eq(s.balanceSnapshots.accountId, id))).toHaveLength(1);
-    await updateAccount(db, f.userId, id, { name: 'Revolut conjunta', bank: 'Revolut', type: 'joint' });
+    await updateAccount(db, f.userId, id, { name: 'Revolut conjunta', bank: 'Revolut', type: 'joint', ...noCard });
     expect((await getSettings(db, f.userId)).accounts.find((a) => a.id === id)!.name).toBe('Revolut conjunta');
   });
   it('sin saldo inicial no crea snapshot; no edita cuentas ajenas', async () => {
-    const id = await createAccount(db, f.userId, { name: 'X', bank: 'Y', type: 'checking', balanceCents: null });
+    const id = await createAccount(db, f.userId, { name: 'X', bank: 'Y', type: 'checking', ...noCard, balanceCents: null });
     expect(await db.select().from(s.balanceSnapshots).where(eq(s.balanceSnapshots.accountId, id))).toHaveLength(0);
     const other = await createFixture(db, 'u2');
-    await expect(updateAccount(db, f.userId, other.accounts.principal, { name: 'Z', bank: 'Z', type: 'checking' })).rejects.toThrow(NotFoundError);
+    await expect(updateAccount(db, f.userId, other.accounts.principal, { name: 'Z', bank: 'Z', type: 'checking', ...noCard })).rejects.toThrow(NotFoundError);
   });
 });
 
 describe('cambio de tipo', () => {
   it('al pasar a tarjeta o conjunta se pone a 0 su porcentaje de ahorro por defecto', async () => {
     await setDefaultSplit(db, f.userId, [{ accountId: f.accounts.trade, percent: 100 }], '2026-10');
-    await updateAccount(db, f.userId, f.accounts.trade, { name: 'Trade', bank: 'Trade', type: 'credit_card' });
+    await updateAccount(db, f.userId, f.accounts.trade, { name: 'Trade', bank: 'Trade', type: 'credit_card', ...noCard });
     const a = (await getSettings(db, f.userId)).accounts.find((x) => x.id === f.accounts.trade)!;
     expect(a.defaultSavingsPercent).toBe(0);
+  });
+});
+
+describe('tarjetas', () => {
+  const jan10 = new Date('2027-01-10T12:00:00Z');
+  const visa = (over = {}) => ({ name: 'Visa', bank: 'BBVA', type: 'credit_card' as const, chargeDay: 5, paymentAccountId: f.accounts.principal, ...over });
+  const account = async (id: string) => (await db.select().from(s.bankAccounts).where(eq(s.bankAccounts.id, id)))[0];
+  const card = () => account(f.accounts.tarjeta);
+  const buy = (purchaseDate: string, installments: number, name = 'Móvil') => createPurchase(db, f.userId, {
+    accountId: f.accounts.tarjeta, categoryId: f.categories.piso, name, purchaseDate, totalCents: 9000, installments,
+  }, jan10);
+  const charges = async () => (await db.select().from(s.cardInstallments).orderBy(asc(s.cardInstallments.chargeOn))).map((i) => i.chargeOn);
+  const addSpotify = async () => {
+    await db.insert(s.recurringItems).values({
+      userId: f.userId, name: 'Spotify', kind: 'expense', categoryId: f.categories.suscripciones, accountId: f.accounts.tarjeta,
+      amountCents: 1199, frequency: 'monthly', startMonth: '2026-10',
+    });
+  };
+  const paysOn = async () => (await db.select({ ym: s.months.yearMonth, paysOn: s.entries.paysOn })
+    .from(s.entries).innerJoin(s.months, eq(s.entries.monthId, s.months.id))
+    .where(eq(s.entries.name, 'Spotify')).orderBy(asc(s.months.yearMonth))).map((e) => [e.ym, e.paysOn]);
+
+  it('se crea con su día y la cuenta que la paga; sin día, cobra el 5', async () => {
+    const id = await createAccount(db, f.userId, { ...visa({ chargeDay: 12 }), balanceCents: null });
+    expect(await account(id)).toMatchObject({ chargeDay: 12, paymentAccountId: f.accounts.principal });
+    const other = await createAccount(db, f.userId, { ...visa(noCard), balanceCents: null });
+    expect(await account(other)).toMatchObject({ chargeDay: 5, paymentAccountId: null });
+    const views = (await getSettings(db, f.userId)).accounts;
+    expect(views.find((a) => a.id === id)).toMatchObject({ chargeDay: 12, paymentAccountId: f.accounts.principal });
+    expect(views.find((a) => a.id === f.accounts.principal)).toMatchObject(noCard);
+  });
+
+  it('otro tipo de cuenta no guarda ni día ni cuenta pagadora', async () => {
+    const id = await createAccount(db, f.userId, { ...visa({ type: 'savings' }), balanceCents: null });
+    expect(await account(id)).toMatchObject(noCard);
+  });
+
+  it.each([0, 28, 5.5])('rechaza el día %s, al crear y al editar', async (chargeDay) => {
+    await expect(createAccount(db, f.userId, { ...visa({ chargeDay }), balanceCents: null })).rejects.toThrow('Elige un día entre 1 y 27.');
+    await expect(updateAccount(db, f.userId, f.accounts.tarjeta, visa({ chargeDay }))).rejects.toThrow('Elige un día entre 1 y 27.');
+  });
+
+  it('la cuenta pagadora es del usuario y no es una tarjeta, ni ella misma', async () => {
+    const other = await createFixture(db, 'u2');
+    const pay = (id: string, paymentAccountId: string) => updateAccount(db, f.userId, id, visa({ paymentAccountId }));
+    await expect(pay(f.accounts.tarjeta, other.accounts.principal)).rejects.toThrow(NotFoundError);
+    await expect(createAccount(db, f.userId, { ...visa({ paymentAccountId: other.accounts.principal }), balanceCents: null })).rejects.toThrow(NotFoundError);
+    const second = await createAccount(db, f.userId, { ...visa(), balanceCents: null });
+    await expect(pay(f.accounts.tarjeta, second)).rejects.toThrow('Una tarjeta no puede pagar a otra tarjeta.');
+    await expect(pay(f.accounts.trade, f.accounts.trade)).rejects.toThrow('Una tarjeta no puede pagar a otra tarjeta.');
+    expect((await card()).paymentAccountId).toBe(f.accounts.principal);
+  });
+
+  it('una cuenta que paga una tarjeta no puede pasar a ser tarjeta', async () => {
+    const toCard = () => updateAccount(db, f.userId, f.accounts.principal, visa({ paymentAccountId: null }));
+    await expect(toCard()).rejects.toThrow('Desde esta cuenta se paga una tarjeta. Elige antes otra cuenta para pagarla.');
+    expect((await account(f.accounts.principal)).type).toBe('checking');
+    await updateAccount(db, f.userId, f.accounts.tarjeta, visa({ paymentAccountId: null }));
+    await toCard();
+    expect(await account(f.accounts.principal)).toMatchObject({ type: 'credit_card', chargeDay: 5 });
+  });
+
+  it('con compras no puede dejar de ser tarjeta; sin ellas pierde el día, la cuenta y el cobro de sus suscripciones', async () => {
+    await addSpotify();
+    await ensureMonth(db, f.userId, '2026-12', new Date('2026-11-28T12:00:00Z'));
+    await db.update(s.months).set({ status: 'closed' });
+    await ensureMonth(db, f.userId, '2027-01', new Date('2026-12-28T12:00:00Z'));
+    const id = await buy('2027-01-10', 3);
+    const toChecking = () => updateAccount(db, f.userId, f.accounts.tarjeta, visa({ type: 'checking' }), jan10);
+    await expect(toChecking()).rejects.toThrow('Esta tarjeta tiene compras. Elimínalas antes de cambiar el tipo.');
+    expect(await card()).toMatchObject({ type: 'credit_card', chargeDay: 5, paymentAccountId: f.accounts.principal });
+    await deletePurchase(db, f.userId, id);
+    await toChecking();
+    expect(await card()).toMatchObject({ type: 'checking', ...noCard });
+    expect(await paysOn()).toEqual([['2026-12', '2026-12-05'], ['2027-01', null]]);
+  });
+
+  it('una compra cancelada, con cuotas solo en meses cerrados, no impide cambiar el tipo', async () => {
+    const id = await buy('2027-01-10', 3);
+    await db.update(s.cardPurchases).set({ cancelledAt: jan10 }).where(eq(s.cardPurchases.id, id));
+    await updateAccount(db, f.userId, f.accounts.tarjeta, visa({ type: 'checking' }), jan10);
+    expect((await card()).type).toBe('checking');
+  });
+
+  it('al cambiar el día, solo se mueven los cobros de los meses siguientes, cada uno en su mes', async () => {
+    await buy('2026-12-10', 4); // 5 ene, 5 feb, 5 mar y 5 abr
+    const other = await createFixture(db, 'u2');
+    await createPurchase(db, other.userId, {
+      accountId: other.accounts.tarjeta, categoryId: other.categories.piso, name: 'Ajena', purchaseDate: '2027-01-10', totalCents: 100, installments: 1,
+    }, jan10);
+    await updateAccount(db, f.userId, f.accounts.tarjeta, visa({ chargeDay: 20 }), jan10);
+    expect(await charges()).toEqual(['2027-01-05', '2027-02-05', '2027-02-20', '2027-03-20', '2027-04-20']);
+    expect((await card()).chargeDay).toBe(20);
+  });
+
+  it('manda el mes natural de Madrid, no el mes de la app', async () => {
+    await buy('2026-12-10', 3);
+    // Es 31 de enero en UTC, pero ya es 1 de febrero en Madrid: el cobro de febrero es de este mes.
+    await updateAccount(db, f.userId, f.accounts.tarjeta, visa({ chargeDay: 20 }), new Date('2027-01-31T23:30:00Z'));
+    expect(await charges()).toEqual(['2027-01-05', '2027-02-05', '2027-03-20']);
+  });
+
+  it('las suscripciones de meses abiertos siguen al día nuevo; las de este mes y las cerradas, no', async () => {
+    await addSpotify();
+    await ensureMonth(db, f.userId, '2027-01', new Date('2026-12-28T12:00:00Z'));
+    await ensureMonth(db, f.userId, '2027-02', jan10);
+    await ensureMonth(db, f.userId, '2027-03', jan10);
+    await db.update(s.months).set({ status: 'closed' }).where(eq(s.months.yearMonth, '2027-03'));
+    await updateAccount(db, f.userId, f.accounts.tarjeta, visa({ chargeDay: 20 }), jan10);
+    expect(await paysOn()).toEqual([['2027-01', '2027-01-05'], ['2027-02', '2027-02-20'], ['2027-03', '2027-03-05']]);
+  });
+
+  it('el mes y el próximo recibo enseñan la fecha guardada', async () => {
+    await ensureMonth(db, f.userId, '2027-01');
+    await buy('2026-12-10', 3);
+    await updateAccount(db, f.userId, f.accounts.tarjeta, visa({ name: 'Tarjeta BBVA', chargeDay: 20 }), jan10);
+    const v = (await getMonthView(db, f.userId, '2027-01', '2027-01'))!;
+    expect(v.cards.map((c) => c.chargeOn)).toEqual(['2027-01-05']);
+    expect(v.nextStatements.map((n) => n.chargeOn)).toEqual(['2027-02-20']);
   });
 });
 
@@ -76,7 +198,7 @@ describe('setDefaultSplit', () => {
   });
   it('exige que sume 100 y rechaza tarjetas', async () => {
     await expect(setDefaultSplit(db, f.userId, [{ accountId: f.accounts.trade, percent: 90 }])).rejects.toThrow('El reparto debe sumar 100 %');
-    const card = await createAccount(db, f.userId, { name: 'Tarjeta', bank: 'BBVA', type: 'credit_card', balanceCents: null });
+    const card = await createAccount(db, f.userId, { name: 'Tarjeta', bank: 'BBVA', type: 'credit_card', ...noCard, balanceCents: null });
     await expect(setDefaultSplit(db, f.userId, [{ accountId: card, percent: 100 }])).rejects.toThrow('Esa cuenta no puede recibir ahorro.');
   });
   it('rechaza cuentas repetidas sin tocar nada', async () => {

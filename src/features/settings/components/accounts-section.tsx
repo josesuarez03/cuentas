@@ -16,7 +16,7 @@ const TYPE_OPTIONS = (Object.keys(ACCOUNT_TYPE_LABEL) as AccountType[]).map((t) 
 
 function AccountForm({ account, onDone }: { account: SettingsAccount | null; onDone: () => void }) {
   const create = useSettingsAction(createAccountAction);
-  const update = useSettingsAction((v: { name: string; bank: string; type: AccountType }) => updateAccountAction(account?.id ?? '', v));
+  const update = useSettingsAction((v: Parameters<typeof updateAccountAction>[1]) => updateAccountAction(account?.id ?? '', v));
   const [error, setError] = useState<string | null>(null);
 
   const form = useForm({
@@ -28,7 +28,7 @@ function AccountForm({ account, onDone }: { account: SettingsAccount | null; onD
     },
     onSubmit: async ({ value }) => {
       setError(null);
-      const base = { name: value.name.trim(), bank: value.bank.trim(), type: value.type };
+      const base = { name: value.name.trim(), bank: value.bank.trim(), type: value.type, chargeDay: account?.chargeDay ?? null, paymentAccountId: account?.paymentAccountId ?? null };
       try {
         if (account) {
           await update.mutateAsync(base);

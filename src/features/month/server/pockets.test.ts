@@ -46,6 +46,12 @@ describe('spendFromFund', () => {
     await expect(spendFromFund(db, f.userId, { yearMonth: '2026-10', fundId: f.fundId, amountCents: 5001, note: null }))
       .rejects.toThrow('La hucha solo tiene 50,00 €.');
   });
+  it('la aportación de un mes ya preparado no se puede gastar antes', async () => {
+    await ensureMonth(db, f.userId, '2026-11');
+    const spend = (yearMonth: string, amountCents: number) => spendFromFund(db, f.userId, { yearMonth, fundId: f.fundId, amountCents, note: null });
+    await expect(spend('2026-10', 5001)).rejects.toThrow(/solo tiene 50,00/);
+    await spend('2026-11', 10000);
+  });
   it('no deja tocar huchas ajenas', async () => {
     const other = await createFixture(db, 'u2');
     await expect(spendFromFund(db, f.userId, { yearMonth: '2026-10', fundId: other.fundId, amountCents: 1, note: null })).rejects.toThrow(NotFoundError);

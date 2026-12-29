@@ -51,6 +51,12 @@ describe('seedOwner', () => {
     ]);
   });
 
+  it('la tarjeta cobra el 5', async () => {
+    await seedOwner(db, 'u1', filled, '2026-10');
+    const accounts = await db.select().from(s.bankAccounts);
+    expect(accounts.filter((a) => a.chargeDay !== null).map((a) => [a.type, a.chargeDay])).toEqual([['credit_card', 5]]);
+  });
+
   it('siembra sin bolsas ni fondos', async () => {
     await seedOwner(db, 'u1', { ...filled, pockets: [], funds: [] }, '2026-10');
     expect(await db.select().from(s.pockets)).toHaveLength(0);

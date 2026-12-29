@@ -13,7 +13,14 @@ const INVALID = 'Revisa los datos.';
 
 const name = z.string().trim().min(1).max(40);
 const accountType = z.enum(['checking', 'savings', 'joint', 'credit_card', 'investment']);
-const accountSchema = z.object({ name, bank: z.string().trim().max(40), type: accountType });
+const accountSchema = z.object({
+  name,
+  bank: z.string().trim().max(40),
+  type: accountType,
+  // El rango del día lo comprueba `general.ts`, que dice cómo arreglarlo.
+  chargeDay: z.number().int().nullable(),
+  paymentAccountId: z.uuid().nullable(),
+});
 const newAccountSchema = accountSchema.extend({
   balanceCents: z.number().int().min(-100_000_000).max(100_000_000).nullable(),
 });

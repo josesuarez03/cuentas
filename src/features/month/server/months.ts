@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gt, gte, isNotNull, lt, lte, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import type { Db } from '@/db/types';
-import { chargeIn, DEFAULT_CHARGE_DAY, purchaseNote, subscriptionPaysOn } from '@/features/cards/domain/schedule';
+import { DEFAULT_CHARGE_DAY, purchaseNote, statementDate, subscriptionPaysOn } from '@/features/cards/domain/schedule';
 import { cardChargeDays, materializeInstallments } from '@/features/cards/server/purchases';
 import { cardStatements } from '@/features/cards/server/statements';
 import { generateEntries, type GeneratedEntry } from '@/features/month/domain/generation';
@@ -198,6 +198,8 @@ export async function getMonthView(
       frequency: s.recurringItems.frequency,
       installmentsTotal: s.recurringItems.installmentsTotal,
       installmentId: s.entries.cardInstallmentId,
+      installmentChargeOn: s.cardInstallments.chargeOn,
+      paysOn: s.entries.paysOn,
       purchase: { id: s.cardPurchases.id, date: s.cardPurchases.purchaseDate, installmentsTotal: s.cardPurchases.installmentsTotal },
       loanId: s.entries.loanId,
       loanRepaidMonthId: s.loans.repaidMonthId,
@@ -251,17 +253,22 @@ export async function getMonthView(
   const paydays = new Map<string, IsoDate>();
   for (const p of pending) paydays.set(p.entryId, p.paydayDate);
 
+  const isOnCard = (r: (typeof rows)[number]) => r.kind === 'expense' && r.accountType === 'credit_card';
   const cards = new Map<string, CardGroup>();
   const cardOf = (r: (typeof rows)[number]): CardGroup => {
-    const card = cards.get(r.accountId) ?? {
-      accountId: r.accountId, name: r.accountName, chargeOn: chargeIn(ym, r.chargeDay ?? DEFAULT_CHARGE_DAY), totalCents: 0, entries: [],
+    const existing = cards.get(r.accountId);
+    if (existing) return existing;
+    const stored = rows.filter((o) => isOnCard(o) && o.accountId === r.accountId).map((o) => o.installmentChargeOn ?? o.paysOn);
+    const card = {
+      accountId: r.accountId, name: r.accountName, chargeOn: statementDate(stored, ym, r.chargeDay ?? DEFAULT_CHARGE_DAY),
+      totalCents: 0, entries: [],
     };
     cards.set(r.accountId, card);
     return card;
   };
 
   for (const r of rows) {
-    const onCard = r.kind === 'expense' && r.accountType === 'credit_card';
+    const onCard = isOnCard(r);
     const group = onCard ? cardOf(r) : groups.get(topOf.get(r.categoryId) ?? r.categoryId);
     if (!group) continue;
     const note = r.purchase
