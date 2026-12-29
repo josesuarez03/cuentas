@@ -485,16 +485,16 @@ useUpdateEntry(ym); useDeleteEntry(ym); useRestoreEntry(ym) // sobre useMonthMut
 - Create: `e2e/card.spec.ts`
 - Modify: `e2e/{month,recurring}.spec.ts`, `e2e/global-setup.ts`, `CLAUDE.md`, `docs/superpowers/backlog/plan-5.md`, `docs/superpowers/specs/2026-10-30-finanzas-personales-design.md`
 
-- [ ] **Step 1:** Adapta `month.spec.ts` a la hoja: tocar Alquiler, poner `850,00`, guardar, y sigue al recargar. En `global-setup.ts`, añade «Tarjeta BBVA» (día 5, pagada por principal) y una partida «Gym».
-- [ ] **Step 2: E2E nuevas, a 390 px**
+- [x] **Step 1:** Adapta `month.spec.ts` a la hoja: tocar Alquiler, poner `850,00`, guardar, y sigue al recargar. En `global-setup.ts`, añade «Tarjeta BBVA» (día 5, pagada por principal) y una partida «Gym».
+- [x] **Step 2: E2E nuevas, a 390 px**
   - Deslizar Gym → «Eliminar» → «Solo este mes» → desaparece y sigue sin estar al recargar.
   - Crear un gasto puntual, eliminarlo y pulsar «Deshacer» → vuelve.
   - Comprar «Zapatillas» de 60,00 € en 3 cuotas con fecha de hoy. Según el texto de cobro que muestre el formulario, sale en «Tarjeta BBVA» o en «Próximo recibo», con «Cuota 1 de 3» y 20,00 €. Así la prueba vale cualquier día del mes.
   - En Ajustes, «Cuotas» muestra Zapatillas y «Recurrentes» no.
   - A 1280 px: tocar la fila abre la hoja y «Eliminar» se alcanza con el teclado.
-- [ ] **Step 3:** De uno en uno: `pnpm tsc --noEmit`, `pnpm tsc -p src/sw/tsconfig.json --noEmit`, `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm e2e:db`, `pnpm e2e:build`, `pnpm e2e` → todo en verde.
-- [ ] **Step 4:** `CLAUDE.md`: añade «El mes va del 28 al 27» y `pnpm move-payroll`. Backlog: anota los bloques siguientes (nómina y patrimonio, monedas, login, asistente). Spec original: enlaza a la nueva en 5.1, 5.3, 5.6 y 7.
-- [ ] **Step 5:** Commit `test: E2E de gestos y tarjeta; docs al día`.
+- [x] **Step 3:** De uno en uno: `pnpm tsc --noEmit`, `pnpm tsc -p src/sw/tsconfig.json --noEmit`, `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm e2e:db`, `pnpm e2e:build`, `pnpm e2e` → todo en verde.
+- [x] **Step 4:** `CLAUDE.md`: añade «El mes va del 28 al 27» y `pnpm move-payroll`. Backlog: anota los bloques siguientes (nómina y patrimonio, monedas, login, asistente). Spec original: enlaza a la nueva en 5.1, 5.3, 5.6 y 7.
+- [x] **Step 5:** Commit `test: E2E de gestos y tarjeta; docs al día`.
 - [ ] **Step 6: Pasos que hace Jose** (pídeselos y espera; no fusiones sin su visto bueno):
   1. Crear en Neon una rama de copia de la base de producción.
   2. Dar el visto bueno para fusionar a `main`: el push aplica la migración a producción (`.github/workflows/migrate.yml`) y Vercel despliega. No hace falta `pnpm db:migrate` a mano.
